@@ -94,7 +94,7 @@ jobs:
             "$APKSIGNER" sign \
               --ks release.keystore \
               --ks-pass "pass:${KEYSTORE_PASS}" \
-              --key-alias "${KEY_ALIAS}" \
+              --ks-key-alias "${KEY_ALIAS}" \
               --key-pass "pass:${KEY_PASS}" \
               --out "$OUT_APK" "$RAW_APK"
           else
@@ -105,7 +105,7 @@ jobs:
             "$APKSIGNER" sign \
               --ks temp-release.keystore \
               --ks-pass pass:android \
-              --key-alias soundninja \
+              --ks-key-alias soundninja \
               --key-pass pass:android \
               --out "$OUT_APK" "$RAW_APK"
           fi
