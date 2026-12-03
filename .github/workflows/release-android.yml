@@ -1,0 +1,142 @@
+name: Release Android
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (defaults to v<tauri-version>-android)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*-android"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1"
+
+      - name: Configure NDK env
+        shell: bash
+        run: |
+          {
+            echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018"
+            echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018"
+          } >> "$GITHUB_ENV"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: android-aarch64
+          cache-on-failure: true
+
+      - name: Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Build Android release APK
+        run: npx tauri android build --target aarch64 --apk --ci
+
+      - name: Sign APK
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          RAW_APK="src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk"
+          OUT_APK="SoundNinja-${VERSION}-arm64-v8a.apk"
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.keystore
+            "$APKSIGNER" sign \
+              --ks release.keystore \
+              --ks-pass "pass:${KEYSTORE_PASS}" \
+              --key-alias "${KEY_ALIAS}" \
+              --key-pass "pass:${KEY_PASS}" \
+              --out "$OUT_APK" "$RAW_APK"
+          else
+            keytool -genkeypair -v -keystore temp-release.keystore \
+              -alias soundninja -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android \
+              -dname "CN=SoundNinja, O=SoundNinja, C=US"
+            "$APKSIGNER" sign \
+              --ks temp-release.keystore \
+              --ks-pass pass:android \
+              --key-alias soundninja \
+              --key-pass pass:android \
+              --out "$OUT_APK" "$RAW_APK"
+          fi
+
+          "$APKSIGNER" verify "$OUT_APK"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "apk=${OUT_APK}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_INPUT: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          VERSION: ${{ steps.sign.outputs.version }}
+          APK_FILE: ${{ steps.sign.outputs.apk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+          elif [ -n "$TAG_INPUT" ]; then
+            TAG="$TAG_INPUT"
+          else
+            TAG="v${VERSION}-android"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_FILE" --clobber
+          else
+            gh release create "$TAG" "$APK_FILE" \
+              --target "${GITHUB_SHA}" \
+              --latest \
+              --title "Sound Ninja v${VERSION} (Android)" \
+              --notes "Android port of Sound Ninja v${VERSION} (arm64-v8a, Android 8.0+ / API 26+)."
+          fi
