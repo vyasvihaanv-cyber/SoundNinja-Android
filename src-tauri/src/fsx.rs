@@ -34,6 +34,18 @@ pub fn write_text_file_abs(path: String, contents: String) -> Result<(), String>
 }
 
 #[tauri::command(async)]
+pub fn write_file_base64_abs(path: String, contents_base64: String) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let bytes = STANDARD
+        .decode(contents_base64.trim())
+        .map_err(|e| e.to_string())?;
+    if let Some(parent) = Path::new(&path).parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::write(&path, bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
 pub fn path_exists_abs(path: String) -> bool {
     Path::new(&path).exists()
 }
@@ -447,6 +459,243 @@ pub fn find_files_by_names(
         .into_iter()
         .map(|(name, paths)| FileNameMatch { name, paths })
         .collect())
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn sanitize_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    cleaned.trim().trim_matches('.').to_string()
+}
+
+fn guess_ext_from_bytes(header: &[u8]) -> Option<&'static str> {
+    if header.len() >= 4 && &header[..4] == b"RIFF" && header.len() >= 12 && &header[8..12] == b"WAVE" {
+        return Some("wav");
+    }
+    if header.len() >= 3 && &header[..3] == b"ID3" {
+        return Some("mp3");
+    }
+    if header.len() >= 2 && header[0] == 0xFF && (header[1] & 0xE0) == 0xE0 {
+        return Some("mp3");
+    }
+    if header.len() >= 4 && &header[..4] == b"OggS" {
+        return Some("ogg");
+    }
+    if header.len() >= 4 && &header[..4] == b"fLaC" {
+        return Some("flac");
+    }
+    if header.len() >= 8 && &header[4..8] == b"ftyp" {
+        return Some("m4a");
+    }
+    if header.len() >= 6 && (&header[..6] == b"GIF87a" || &header[..6] == b"GIF89a") {
+        return Some("gif");
+    }
+    if header.len() >= 8 && &header[..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some("png");
+    }
+    if header.len() >= 3 && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF {
+        return Some("jpg");
+    }
+    if header.len() >= 12 && &header[..4] == b"RIFF" && &header[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    if header.len() >= 4 && &header[..4] == b"PK\x03\x04" {
+        return Some("zip");
+    }
+    None
+}
+
+fn filename_from_uri(uri: &str, fallback_name: Option<&str>) -> String {
+    let decoded = percent_decode(uri);
+    let last_seg = decoded
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .next_back()
+        .unwrap_or("");
+    // SAF document IDs often look like `primary:Music/clip.mp3`
+    let after_colon = last_seg.rsplit(':').next().unwrap_or(last_seg);
+    let candidate = sanitize_filename(after_colon);
+    if !candidate.is_empty() && candidate.contains('.') {
+        return candidate;
+    }
+    let fb = fallback_name.map(sanitize_filename).unwrap_or_default();
+    if !candidate.is_empty() {
+        if let Some((_, ext)) = fb.rsplit_once('.') {
+            return format!("{candidate}.{ext}");
+        }
+        return candidate;
+    }
+    if !fb.is_empty() {
+        fb
+    } else {
+        "imported_file".to_string()
+    }
+}
+
+fn unique_dest_path(dest_dir: &Path, filename: &str) -> PathBuf {
+    let candidate = dest_dir.join(filename);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let (stem, ext) = match filename.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, Some(e)),
+        _ => (filename, None),
+    };
+    let mut n = 2usize;
+    loop {
+        let name = match ext {
+            Some(e) => format!("{stem}_{n}.{e}"),
+            None => format!("{stem}_{n}"),
+        };
+        let p = dest_dir.join(name);
+        if !p.exists() {
+            return p;
+        }
+        n += 1;
+    }
+}
+
+fn open_uri_or_path_read(app: &tauri::AppHandle, uri_or_path: &str) -> Result<fs::File, String> {
+    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+    if uri_or_path.starts_with("content://") || uri_or_path.starts_with("file://") {
+        let url = tauri::Url::parse(uri_or_path).map_err(|e| e.to_string())?;
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        app.fs()
+            .open(FilePath::Url(url), opts)
+            .map_err(|e| e.to_string())
+    } else {
+        fs::File::open(uri_or_path).map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command(async)]
+pub fn stage_uri_to_local(
+    app: tauri::AppHandle,
+    uri_or_path: String,
+    dest_dir: String,
+    fallback_name: Option<String>,
+) -> Result<String, String> {
+    use std::io::{Read, Write};
+
+    if !uri_or_path.starts_with("content://") && !uri_or_path.starts_with("file://") {
+        return Ok(uri_or_path);
+    }
+
+    let mut src = open_uri_or_path_read(&app, &uri_or_path)?;
+    let mut head = [0u8; 64];
+    let n = src.read(&mut head).map_err(|e| e.to_string())?;
+
+    let mut name = filename_from_uri(&uri_or_path, fallback_name.as_deref());
+    if !name.contains('.') {
+        if let Some(ext) = guess_ext_from_bytes(&head[..n]) {
+            name = format!("{name}.{ext}");
+        }
+    }
+
+    let dir = PathBuf::from(&dest_dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dst_path = unique_dest_path(&dir, &name);
+    let mut dst = fs::File::create(&dst_path).map_err(|e| e.to_string())?;
+    if n > 0 {
+        dst.write_all(&head[..n]).map_err(|e| e.to_string())?;
+    }
+    std::io::copy(&mut src, &mut dst).map_err(|e| e.to_string())?;
+    dst.flush().map_err(|e| e.to_string())?;
+    Ok(dst_path.to_string_lossy().into_owned())
+}
+
+#[tauri::command(async)]
+pub fn write_local_file_to_uri(
+    app: tauri::AppHandle,
+    local_path: String,
+    dest_uri_or_path: String,
+) -> Result<(), String> {
+    use std::io::Write;
+    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+    let mut src = fs::File::open(&local_path).map_err(|e| e.to_string())?;
+    if dest_uri_or_path.starts_with("content://") || dest_uri_or_path.starts_with("file://") {
+        let url = tauri::Url::parse(&dest_uri_or_path).map_err(|e| e.to_string())?;
+        let mut opts = OpenOptions::new();
+        opts.write(true).truncate(true);
+        let mut dst = app
+            .fs()
+            .open(FilePath::Url(url), opts)
+            .map_err(|e| e.to_string())?;
+        std::io::copy(&mut src, &mut dst).map_err(|e| e.to_string())?;
+        dst.flush().map_err(|e| e.to_string())?;
+    } else {
+        let dst_p = Path::new(&dest_uri_or_path);
+        if let Some(parent) = dst_p.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut dst = fs::File::create(dst_p).map_err(|e| e.to_string())?;
+        std::io::copy(&mut src, &mut dst).map_err(|e| e.to_string())?;
+        dst.flush().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn read_text_from_uri(app: tauri::AppHandle, uri_or_path: String) -> Result<String, String> {
+    use std::io::Read;
+    let mut f = open_uri_or_path_read(&app, &uri_or_path)?;
+    let mut s = String::new();
+    f.read_to_string(&mut s).map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
+#[tauri::command(async)]
+pub fn write_text_to_uri(
+    app: tauri::AppHandle,
+    uri_or_path: String,
+    contents: String,
+) -> Result<(), String> {
+    use std::io::Write;
+    use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
+
+    if uri_or_path.starts_with("content://") || uri_or_path.starts_with("file://") {
+        let url = tauri::Url::parse(&uri_or_path).map_err(|e| e.to_string())?;
+        let mut opts = OpenOptions::new();
+        opts.write(true).truncate(true);
+        let mut dst = app
+            .fs()
+            .open(FilePath::Url(url), opts)
+            .map_err(|e| e.to_string())?;
+        dst.write_all(contents.as_bytes())
+            .map_err(|e| e.to_string())?;
+        dst.flush().map_err(|e| e.to_string())?;
+    } else {
+        write_text_file_abs(uri_or_path, contents)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

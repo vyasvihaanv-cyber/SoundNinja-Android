@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::AppHandle;
 
 /// WebView2 keeps one browser environment per process and refuses to create a
 /// second one whose command line differs from the first. The main window sets
@@ -7,6 +7,7 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 /// dead webview: the window is registered but never reaches the event loop and
 /// every call on it fails with `FailedToReceiveMessage`. Reusing the exact args
 /// from the main window config is what keeps tool windows alive.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn main_browser_args(app: &AppHandle) -> String {
     app.config()
         .app
@@ -19,14 +20,14 @@ fn main_browser_args(app: &AppHandle) -> String {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolWindowSpec {
-    label: String,
-    url: String,
-    title: String,
-    width: f64,
-    height: f64,
-    min_width: Option<f64>,
-    min_height: Option<f64>,
-    decorations: bool,
+    pub label: String,
+    pub url: String,
+    pub title: String,
+    pub width: f64,
+    pub height: f64,
+    pub min_width: Option<f64>,
+    pub min_height: Option<f64>,
+    pub decorations: bool,
 }
 
 /// Creates (or re-focuses) a tool window such as the Record Editor.
@@ -35,31 +36,40 @@ pub struct ToolWindowSpec {
 /// window from there deadlocks WebView2 on Windows.
 #[tauri::command]
 pub async fn open_tool_window(app: AppHandle, spec: ToolWindowSpec) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window(&spec.label) {
-        if win.is_minimized().unwrap_or(false) {
-            let _ = win.unminimize();
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+        if let Some(win) = app.get_webview_window(&spec.label) {
+            if win.is_minimized().unwrap_or(false) {
+                let _ = win.unminimize();
+            }
+            win.show().map_err(|e| e.to_string())?;
+            let _ = win.set_focus();
+            return Ok(());
         }
-        win.show().map_err(|e| e.to_string())?;
+
+        let mut builder =
+            WebviewWindowBuilder::new(&app, &spec.label, WebviewUrl::App(spec.url.into()))
+                .title(&spec.title)
+                .inner_size(spec.width, spec.height)
+                .resizable(true)
+                .visible(true)
+                .focused(true)
+                .decorations(spec.decorations)
+                .additional_browser_args(&main_browser_args(&app));
+
+        if let (Some(w), Some(h)) = (spec.min_width, spec.min_height) {
+            builder = builder.min_inner_size(w, h);
+        }
+
+        let win = builder.build().map_err(|e| e.to_string())?;
+        crate::menu::strip_window_menu_for(app, spec.label).await?;
         let _ = win.set_focus();
-        return Ok(());
+        Ok(())
     }
-
-    let mut builder =
-        WebviewWindowBuilder::new(&app, &spec.label, WebviewUrl::App(spec.url.into()))
-            .title(&spec.title)
-            .inner_size(spec.width, spec.height)
-            .resizable(true)
-            .visible(true)
-            .focused(true)
-            .decorations(spec.decorations)
-            .additional_browser_args(&main_browser_args(&app));
-
-    if let (Some(w), Some(h)) = (spec.min_width, spec.min_height) {
-        builder = builder.min_inner_size(w, h);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, spec);
+        Err("Secondary windows are not supported on mobile".into())
     }
-
-    let win = builder.build().map_err(|e| e.to_string())?;
-    crate::menu::strip_window_menu_for(app, spec.label).await?;
-    let _ = win.set_focus();
-    Ok(())
 }

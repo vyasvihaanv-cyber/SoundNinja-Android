@@ -54,7 +54,7 @@
       </div>
     </DialogField>
 
-    <div class="settings-group settings-group--toggle">
+    <div v-if="!mobileMode" class="settings-group settings-group--toggle">
       <div class="settings-toggle-text">
         <span class="settings-label">{{ $t('settings.main.checkUpdatesOnStart') }}</span>
         <span class="settings-hint">{{ $t('settings.main.checkUpdatesOnStartHint') }}</span>
@@ -78,11 +78,14 @@ import {
   THEME_TOKEN_DEFAULTS,
 } from '~/utils/themeTokens'
 import { isAppLocale, type AppLocale } from '~/utils/locales'
+import { isMobile } from '~/utils/platform'
+import { readTextFromUriOrPath } from '~/utils/androidUri'
 
 const { t, locale, locales: availableLocales, setLocale } = useI18n()
 const appStore = useAppStore()
 const jsonStore = useJsonHandelingStore()
 const appSettings = useAppSettingsStore()
+const mobileMode = computed(() => isMobile())
 
 function joinPath(base: string, ...parts: string[]) {
   const sep = base.includes('\\') ? '\\' : '/'
@@ -193,13 +196,14 @@ async function importCustomCssFile() {
   importError.value = ''
   importSuccess.value = ''
   try {
-    const filePath = await open({
+    const selected = await open({
       multiple: false,
       title: t('native.importThemeCss'),
       filters: [{ name: 'CSS Files', extensions: ['css'] }],
     })
+    const filePath = Array.isArray(selected) ? selected[0] : selected
     if (!filePath) return
-    const css = await invoke<string>('read_text_file_abs', { path: filePath as string })
+    const css = await readTextFromUriOrPath(filePath as string)
     if (!css.includes('--')) {
       importError.value = t('settings.main.notCompatibleTheme')
       return

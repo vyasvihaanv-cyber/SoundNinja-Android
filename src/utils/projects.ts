@@ -89,7 +89,18 @@ export async function pickProjectFile(): Promise<string | null> {
     filters: [PROJECT_FILE_FILTER],
     multiple: false,
   })
-  return pickOpenPath(selected)
+  const picked = pickOpenPath(selected)
+  if (!picked) return null
+  if (/^(content|file):\/\//i.test(picked)) {
+    const appSettings = useAppSettingsStore()
+    const folder = join(appSettings.projectsPath, `Imported_${Date.now()}`)
+    return await invoke<string>('stage_uri_to_local', {
+      uriOrPath: picked,
+      destDir: folder,
+      fallbackName: PROJECT_BASENAME_SNINJA,
+    })
+  }
+  return picked
 }
 
 /** Native "Save Project As" dialog. Always returns a `.sninja` path or null. */

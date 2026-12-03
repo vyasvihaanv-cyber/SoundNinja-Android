@@ -4,23 +4,47 @@
         :class="{ active: isActive }"
         :style="tabStyle"
         :data-tab-name="tabName"
-        @click="$emit('select')"
-        @contextmenu.prevent="(e) => $emit('contextmenu', e)"
+        @click="onClick"
+        @contextmenu.prevent="(e) => onContextMenu(e)"
+        @pointerdown="longPress.onPointerDown"
+        @pointermove="longPress.onPointerMove"
+        @pointerup="longPress.onPointerUp"
+        @pointercancel="longPress.onPointerCancel"
     >
         {{ tabName }}
     </div>
 </template>
 
 <script setup>
+import { onUnmounted } from 'vue'
 import { parseOverride } from '~/utils/colorOverride'
 import { withAlpha } from '~/utils/themeTokens'
+import { createLongPressHandlers } from '~/utils/longPress'
 
 const props = defineProps({
   tabName: { type: String, required: true },
   isActive: { type: Boolean, default: false },
   tabColor: { type: String, default: '' },
 })
-defineEmits(['select', 'contextmenu'])
+const emit = defineEmits(['select', 'contextmenu'])
+
+const longPress = createLongPressHandlers((pt) => {
+  emit('contextmenu', { clientX: pt.clientX, clientY: pt.clientY })
+})
+
+onUnmounted(() => {
+  longPress.cancel()
+})
+
+function onClick() {
+  if (longPress.consumeSuppressedClick()) return
+  emit('select')
+}
+
+function onContextMenu(e) {
+  longPress.cancel()
+  emit('contextmenu', e)
+}
 
 // Resolve per-tab override → --tab-* CSS vars (falls back to theme tokens).
 const tabStyle = computed(() => {

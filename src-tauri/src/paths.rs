@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 /// Returns true when a temp file can be created inside `dir` (i.e. writable).
+#[cfg_attr(mobile, allow(dead_code))]
 pub(crate) fn is_writable(dir: &Path) -> bool {
     if fs::create_dir_all(dir).is_err() {
         return false;
@@ -33,14 +34,16 @@ pub(crate) fn is_writable(dir: &Path) -> bool {
 }
 
 /// Directory that contains the running executable.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
 }
 
-/// Portable-first base directory: the exe dir when writable, else app-data.
+/// Portable-first base directory: the exe dir when writable (desktop), else app-data.
 pub fn default_base_dir(app: &tauri::AppHandle) -> PathBuf {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if let Some(dir) = exe_dir() {
         if is_writable(&dir) {
             return dir;

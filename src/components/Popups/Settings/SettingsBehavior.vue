@@ -54,7 +54,7 @@
       </select>
     </div>
 
-    <div class="settings-group settings-group--toggle">
+    <div v-if="!mobileMode" class="settings-group settings-group--toggle">
       <div class="settings-toggle-text">
         <span class="settings-label">{{ $t('settings.main.hideTitlebar') }}</span>
         <span class="settings-hint">{{ $t('settings.main.hideTitlebarHint') }}</span>
@@ -62,7 +62,7 @@
       <UICheckbox :modelValue="hideTitlebar" @update:modelValue="onHideTitlebarToggle" />
     </div>
 
-    <div v-if="!hideTitlebar" class="settings-group settings-group--toggle">
+    <div v-if="!mobileMode && !hideTitlebar" class="settings-group settings-group--toggle">
       <div class="settings-toggle-text">
         <span class="settings-label">{{ $t('settings.main.systemTitlebar') }}</span>
         <span class="settings-hint">{{ $t('settings.main.systemTitlebarHint') }}</span>
@@ -212,10 +212,12 @@
 <script setup lang="ts">
 import { KLIPY_DOCS_URL, KLIPY_PARTNER_URL, openInSystemBrowser } from '~/utils/openExternal'
 import { normalizeTabTransition, type TabTransition } from '~/utils/db'
+import { isMobile } from '~/utils/platform'
 
 const jsonStore = useJsonHandelingStore()
 const appStore = useAppStore()
 const appSettings = useAppSettingsStore()
+const mobileMode = computed(() => isMobile())
 
 const stopOnRetrigger = ref(true)
 const overlapSounds = ref(false)

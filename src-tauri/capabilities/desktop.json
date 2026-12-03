@@ -1,0 +1,22 @@
+{
+    "identifier": "desktop",
+    "description": "Desktop-only capabilities for Sound Ninja",
+    "platforms": [
+        "linux",
+        "macOS",
+        "windows"
+    ],
+    "windows": [
+        "main",
+        "theme-creator",
+        "record-editor",
+        "playing-list"
+    ],
+    "permissions": [
+        "updater:default",
+        "global-shortcut:allow-is-registered",
+        "global-shortcut:allow-register",
+        "global-shortcut:allow-unregister",
+        "global-shortcut:allow-unregister-all"
+    ]
+}

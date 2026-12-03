@@ -12,7 +12,10 @@
             :class="{ 'SoundContainer__scroll--selecting': !!marqueeRect }"
             ref="scrollRef"
             @contextmenu.prevent="openBoardMenu"
-            @pointerdown="onBoardPointerDown"
+            @pointerdown="onBoardContainerPointerDown"
+            @pointermove="boardLongPress.onPointerMove"
+            @pointerup="boardLongPress.onPointerUp"
+            @pointercancel="boardLongPress.onPointerCancel"
         >
         <Transition
             :name="tabTransitionName"
@@ -53,7 +56,7 @@
                     :missing="!!jsonStore.missingPaths?.includes(sound.path)"
                     :data-sound-path="sound.path"
                     @play="(e) => onSoundClick(sound, e)"
-                    @contextmenu="(e) => { e.stopPropagation(); openSoundMenu(e, sound) }"
+                    @contextmenu="(e) => { e.stopPropagation?.(); openSoundMenu(e, sound) }"
                 />
             </div>
 
@@ -99,7 +102,7 @@
                             :missing="!!jsonStore.missingPaths?.includes(sound.path)"
                             :data-sound-path="sound.path"
                             @play="(e) => onSoundClick(sound, e)"
-                            @contextmenu="(e) => { e.stopPropagation(); openSoundMenu(e, sound) }"
+                            @contextmenu="(e) => { e.stopPropagation?.(); openSoundMenu(e, sound) }"
                         />
                     </div>
                 </div>
@@ -165,6 +168,8 @@ import Sortable from 'sortablejs'
 import { parseOverride, serializeOverride, resolveEffectiveColors, paintOverride } from '~/utils/colorOverride'
 import { normalizeTabTransition } from '~/utils/db'
 import { ensureGifUrls, peekGifUrls, revokeGifUrls } from '~/utils/gifCache'
+import { isMobile } from '~/utils/platform'
+import { createLongPressHandlers } from '~/utils/longPress'
 
 const appStore = useAppStore()
 const jsonStore = useJsonHandelingStore()
@@ -367,6 +372,7 @@ const allDisplaySounds = computed(() => {
 })
 
 function reorderDisabled() {
+  if (isMobile() && !appStore.reorderMode) return true
   return jsonStore.configFile?.settings?.allowReorder === false
     || !groupedLayout.value
 }
@@ -376,6 +382,10 @@ function syncSortableDisabled() {
   outerSortable?.option('disabled', disabled)
   for (const s of innerSortables) s.option('disabled', disabled)
 }
+
+watch(() => appStore.reorderMode, () => {
+  syncSortableDisabled()
+})
 
 function destroySortables() {
   outerSortable?.destroy()
@@ -547,6 +557,9 @@ function bindInnerSortable(el) {
     forceFallback: true,
     fallbackOnBody: true,
     fallbackTolerance: 4,
+    delay: isMobile() ? 180 : 0,
+    delayOnTouchOnly: true,
+    touchStartThreshold: 8,
     disabled: reorderDisabled(),
     draggable: '.Soundbtn',
     ghostClass: 'drag-over',
@@ -569,6 +582,9 @@ function setupSortables(retry = true) {
     animation: 180,
     forceFallback: true,
     fallbackOnBody: true,
+    delay: isMobile() ? 180 : 0,
+    delayOnTouchOnly: true,
+    touchStartThreshold: 8,
     disabled: reorderDisabled(),
     draggable: '.sound-group',
     handle: '.sound-group__name',
@@ -1133,7 +1149,31 @@ function rectsIntersect(a, b) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 
+const boardLongPress = createLongPressHandlers((pt) => {
+  const target = pt.target instanceof Element ? pt.target : null
+  if (target?.closest('.Soundbtn')) return
+  const sepEl = target?.closest('.sound-group[data-sep-id]')
+  if (sepEl) {
+    const sepId = sepEl.getAttribute('data-sep-id')
+    const sep = (jsonStore.separators ?? []).find((s) => s.id === sepId)
+    if (sep) {
+      openSeparatorMenu({ clientX: pt.clientX, clientY: pt.clientY }, sep)
+      return
+    }
+  }
+  openBoardMenu({ clientX: pt.clientX, clientY: pt.clientY })
+})
+
+function onBoardContainerPointerDown(e) {
+  if (e.pointerType === 'touch') {
+    boardLongPress.onPointerDown(e)
+    return
+  }
+  onBoardPointerDown(e)
+}
+
 function onBoardPointerDown(e) {
+  if (e.pointerType === 'touch') return
   if (!appStore.multiSelectActive) return
   if (e.button !== 0) return
   if (isMarqueeIgnoreTarget(e.target)) return

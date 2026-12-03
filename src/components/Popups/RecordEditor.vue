@@ -353,6 +353,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { open } from '@tauri-apps/plugin-dialog'
 import { platform } from '@tauri-apps/plugin-os'
+import { isMobile } from '~/utils/platform'
+import { parentDir } from '~/utils/projects'
 
 const { t } = useI18n()
 
@@ -1375,12 +1377,23 @@ async function importStaged(all: boolean) {
   const clips = all ? [...staged.value] : selectedStaged.value
   if (!clips.length) return
 
-  const dir = await open({
-    directory: true,
-    multiple: false,
-    title: t('native.importFolder'),
-  })
-  if (!dir || typeof dir !== 'string') return
+  let dir: string | null = null
+  if (isMobile()) {
+    const jsonStore = useJsonHandelingStore()
+    const projBase = jsonStore.currentProjectPath
+      ? parentDir(jsonStore.currentProjectPath)
+      : appSettings.projectsPath
+    dir = `${projBase.replace(/[\\/]+$/, '')}/recordings`
+    await invoke('make_dir_abs', { path: dir })
+  } else {
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: t('native.importFolder'),
+    })
+    if (typeof picked === 'string') dir = picked
+  }
+  if (!dir) return
 
   busy.value = true
   statusText.value = ''
@@ -1420,12 +1433,26 @@ async function importStaged(all: boolean) {
 
 async function destroyEditorWindow() {
   closePrompt.value = false
+  if (isMobile()) {
+    useAppStore().closeToolModal()
+    return
+  }
   try {
     await getCurrentWindow().destroy()
   } catch (e) {
     console.warn('destroy record-editor failed', e)
   }
 }
+
+function requestClose() {
+  if (!dirty.value && !recording.value && !staged.value.length) {
+    void destroyEditorWindow()
+    return
+  }
+  closePrompt.value = true
+}
+
+defineExpose({ requestClose })
 
 async function discardAndClose() {
   try {
@@ -1521,19 +1548,21 @@ onMounted(async () => {
   })
   await emit('record_request_context')
 
-  getCurrentWindow()
-    .onCloseRequested((event) => {
-      if (!dirty.value && !recording.value && !staged.value.length) return
-      event.preventDefault()
-      closePrompt.value = true
-    })
-    .catch(() => {})
+  if (!isMobile()) {
+    getCurrentWindow()
+      .onCloseRequested((event) => {
+        if (!dirty.value && !recording.value && !staged.value.length) return
+        event.preventDefault()
+        closePrompt.value = true
+      })
+      .catch(() => {})
 
-  getCurrentWindow()
-    .onFocusChanged((e) => {
-      if (e.payload) emit('record_request_context').catch(() => {})
-    })
-    .catch(() => {})
+    getCurrentWindow()
+      .onFocusChanged((e) => {
+        if (e.payload) emit('record_request_context').catch(() => {})
+      })
+      .catch(() => {})
+  }
 
   await nextTick()
   drawWave()

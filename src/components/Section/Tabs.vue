@@ -40,6 +40,7 @@
 <script setup>
 import Sortable from 'sortablejs'
 import { parseOverride } from '~/utils/colorOverride'
+import { isMobile } from '~/utils/platform'
 
 const appStore = useAppStore()
 const jsonStore = useJsonHandelingStore()
@@ -48,7 +49,10 @@ const tabListRef = ref(null)
 const tabContainerRef = ref(null)
 let sortable = null
 
-const allowReorder = computed(() => jsonStore.configFile?.settings?.allowReorder !== false)
+const allowReorder = computed(() => {
+  if (isMobile() && !appStore.reorderMode) return false
+  return jsonStore.configFile?.settings?.allowReorder !== false
+})
 
 const activeTabUnderline = computed(() => {
   const name = appStore.currentTab
@@ -69,6 +73,9 @@ onMounted(() => {
     animation: 180,
     forceFallback: true,
     fallbackOnBody: true,
+    delay: isMobile() ? 180 : 0,
+    delayOnTouchOnly: true,
+    touchStartThreshold: 8,
     disabled: !allowReorder.value,
     draggable: '.tab',
     ghostClass: 'drag-over',
@@ -88,9 +95,9 @@ onMounted(() => {
   })
 
   watch(
-    () => jsonStore.configFile?.settings?.allowReorder,
+    allowReorder,
     (val) => {
-      sortable?.option('disabled', val === false)
+      sortable?.option('disabled', !val)
     },
     { immediate: true }
   )

@@ -656,5 +656,22 @@
     "importing": "Unpacking soundboard…",
     "exportFailed": "Failed to export soundboard",
     "importFailed": "Failed to import soundboard"
+  },
+  "mobile": {
+    "back": "Back",
+    "close": "Close",
+    "saveProject": "Save Project",
+    "exportZip": "Export .zip",
+    "importZip": "Import .zip",
+    "undo": "Undo",
+    "redo": "Redo",
+    "recordEditor": "Record Editor",
+    "themeCreator": "Theme Creator",
+    "playingList": "Playing List",
+    "reorderMode": "Reorder mode",
+    "reorderDone": "Done reordering",
+    "foldersUnsupported": "Folder picking is not available via Android storage URIs. Please pick audio files or import a .zip soundboard.",
+    "micPermissionDenied": "Microphone permission is required to record audio.",
+    "hotkeysDesktopOnly": "Keyboard shortcuts apply when a hardware keyboard is connected."
   }
 }

@@ -203,6 +203,8 @@ async function onImportChoice(mode) {
     await pickAudioFilesAndPresent()
   } else if (mode === 'folders') {
     await pickFoldersAndPresent()
+  } else if (mode === 'zip') {
+    window.dispatchEvent(new CustomEvent('sn:import-soundboard-zip'))
   }
 }
 

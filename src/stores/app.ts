@@ -19,6 +19,8 @@ export const useAppStore = defineStore('app', {
     selectedTagIds: [] as string[],
     currentTab: 'All',
     activeOverlay: null as 'settings' | 'about' | null,
+    activeToolModal: null as 'record-editor' | 'theme-creator' | 'playing-list' | null,
+    reorderMode: false,
     pendingSettingsTab: null as string | null,
     /** Scroll target inside a settings tab (e.g. 'klipyApi'). */
     pendingSettingsSection: null as string | null,
@@ -155,6 +157,22 @@ export const useAppStore = defineStore('app', {
 
     setActiveOverlay(val: 'settings' | 'about' | null) {
       this.activeOverlay = val
+    },
+
+    openToolModal(tool: 'record-editor' | 'theme-creator' | 'playing-list') {
+      this.activeToolModal = tool
+    },
+
+    closeToolModal() {
+      this.activeToolModal = null
+    },
+
+    setReorderMode(val: boolean) {
+      this.reorderMode = !!val
+    },
+
+    toggleReorderMode() {
+      this.reorderMode = !this.reorderMode
     },
 
     openSettingsTab(tab: string, section?: string) {

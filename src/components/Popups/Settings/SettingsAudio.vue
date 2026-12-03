@@ -11,7 +11,7 @@
         <select v-model="hostSelected" @change="onHostChange" class="settings-select">
           <option v-for="h in audioHosts" :key="h" :value="h">{{ h }}</option>
         </select>
-        <Icons v-if="!compact" icon="question" customClass="settings-question-icon" @triggered="asioInfoOpen = true" />
+        <Icons v-if="!compact && !androidMode" icon="question" customClass="settings-question-icon" @triggered="asioInfoOpen = true" />
       </div>
     </div>
 
@@ -64,7 +64,7 @@
                 @click="pickInputDevice(device.name)"
               >{{ device.name }}</button>
             </div>
-            <div v-if="outputCaptureDevices.length" class="capture-dropdown__group">
+            <div v-if="!androidMode && outputCaptureDevices.length" class="capture-dropdown__group">
               <div class="capture-dropdown__sep">{{ $t('settings.audio.outputDevicesGroup') }}</div>
               <button
                 v-for="device in outputCaptureDevices"
@@ -239,11 +239,13 @@
 
 <script setup lang="ts">
 import { invoke } from '@tauri-apps/api/core'
+import { isAndroid } from '~/utils/platform'
 
 const props = withDefaults(defineProps<{ compact?: boolean }>(), { compact: false })
 
 const appSettings = useAppSettingsStore()
 const appStore = useAppStore()
+const androidMode = computed(() => isAndroid())
 
 interface CaptureDeviceInfo {
   name: string

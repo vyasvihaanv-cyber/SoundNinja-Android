@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#222831</color>
+    <color name="sn_bg">#222831</color>
+    <color name="sn_surface">#363F4D</color>
+    <color name="sn_accent">#434E5F</color>
+    <color name="sn_white">#EEEEEE</color>
+</resources>

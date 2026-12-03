@@ -43,3 +43,12 @@ agents
 .agent
 agent
 
+# Rust & Android build outputs / keystores
+src-tauri/target/
+*.apk
+*.aab
+*.jks
+*.keystore
+src-tauri/gen/android/**/build/
+src-tauri/gen/android/app/src/main/jniLibs/
+

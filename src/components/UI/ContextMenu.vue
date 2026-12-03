@@ -137,7 +137,7 @@
           <span class="context-menu__label">{{ $t('contextMenu.copyId') }}</span>
         </li>
         <li
-          v-if="appStore.contextMenu.type === 'sound'"
+          v-if="!mobileMode && appStore.contextMenu.type === 'sound'"
           class="context-menu__item"
           role="menuitem"
           @click="assignHotkey"
@@ -147,9 +147,23 @@
           </span>
           <span class="context-menu__label">{{ $t('contextMenu.assignHotkey') }}</span>
         </li>
+        <li
+          v-if="mobileMode && (isSound || isBoard)"
+          class="context-menu__item"
+          :class="{ 'context-menu__item--checked': appStore.reorderMode }"
+          role="menuitemcheckbox"
+          :aria-checked="appStore.reorderMode"
+          @click="toggleReorderModeFromMenu"
+        >
+          <span class="context-menu__icon">
+            <Icons icon="page-separator" custom-class="context-menu__icon-svg" />
+          </span>
+          <span class="context-menu__label">{{ appStore.reorderMode ? $t('mobile.reorderDone') : $t('mobile.reorderMode') }}</span>
+          <span v-if="appStore.reorderMode" class="context-menu__check" aria-hidden="true">✓</span>
+        </li>
         <li v-if="isSound" class="context-menu__sep" role="separator" />
         <li
-          v-if="isSound"
+          v-if="!mobileMode && isSound"
           class="context-menu__item"
           role="menuitem"
           @click="showInFolder"
@@ -394,12 +408,16 @@ import { copyText } from '~/utils/clipboard'
 import { leadHue, shiftColorRecord } from '~/utils/hue'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
-import { pickOpenPath } from '~/utils/projects'
+import { parentDir, pickOpenPath } from '~/utils/projects'
 import { invoke } from '@tauri-apps/api/core'
+import { isMobile } from '~/utils/platform'
+import { stageUriToLocal } from '~/utils/androidUri'
 
 const { t: $t } = useI18n()
 const appStore = useAppStore()
 const jsonStore = useJsonHandelingStore()
+const appSettings = useAppSettingsStore()
+const mobileMode = computed(() => isMobile())
 
 const tabAlignOpen = ref(false)
 const groupAlignOpen = ref(false)
@@ -538,6 +556,11 @@ function scheduleFlyoutClose() {
 function openFlyout(kind, fromClick = false) {
   clearFlyoutClose()
   if (fromClick) ignoreRowLeaveUntil = Date.now() + 400
+  if (fromClick && mobileMode.value && activeFlyout.value === kind) {
+    activeFlyout.value = null
+    flyoutReady.value = false
+    return
+  }
   if (activeFlyout.value !== kind) {
     flyoutReady.value = false
     activeFlyout.value = kind
@@ -545,10 +568,12 @@ function openFlyout(kind, fromClick = false) {
 }
 
 function onFlyoutRowEnter(kind) {
+  if (mobileMode.value) return
   openFlyout(kind)
 }
 
 function onFlyoutRowLeave() {
+  if (mobileMode.value) return
   if (Date.now() < ignoreRowLeaveUntil) return
   if (activeFlyout.value === 'colors') return
   scheduleFlyoutClose()
@@ -559,6 +584,7 @@ function onFlyoutEnter() {
 }
 
 function onFlyoutLeave() {
+  if (mobileMode.value) return
   if (activeFlyout.value === 'colors') return
   scheduleFlyoutClose()
 }
@@ -577,14 +603,23 @@ function applyFlyoutPosition() {
 
   let left = menuRect.right + FLYOUT_GAP
   let side = 'right'
+  let top = rowRect.top
+
   if (left + flyoutWidth > window.innerWidth - FLYOUT_PAD) {
-    left = Math.max(4, menuRect.left - flyoutWidth - FLYOUT_GAP)
-    side = 'left'
+    const leftCandidate = menuRect.left - flyoutWidth - FLYOUT_GAP
+    if (leftCandidate >= FLYOUT_PAD) {
+      left = leftCandidate
+      side = 'left'
+    } else {
+      // Narrow phone screen: open centered below the tapped row.
+      left = Math.max(FLYOUT_PAD, Math.min(window.innerWidth - flyoutWidth - FLYOUT_PAD, (window.innerWidth - flyoutWidth) / 2))
+      top = Math.min(window.innerHeight - flyoutHeight - FLYOUT_PAD, rowRect.bottom + FLYOUT_GAP)
+      side = 'right'
+    }
   }
 
-  let top = rowRect.top
   top = Math.min(top, window.innerHeight - flyoutHeight - FLYOUT_PAD)
-  top = Math.max(4, top)
+  top = Math.max(FLYOUT_PAD, top)
 
   flyoutPos.value = { x: left, y: top }
   flyoutSide.value = side
@@ -942,6 +977,11 @@ async function copySoundPath() {
   if (sound?.path) await copyText(sound.path)
 }
 
+function toggleReorderModeFromMenu() {
+  appStore.toggleReorderMode()
+  close()
+}
+
 async function replaceAudio() {
   const { targetIndex } = appStore.contextMenu
   const sound = currentSound()
@@ -951,9 +991,14 @@ async function replaceAudio() {
     const selected = await openDialog({
       multiple: false,
       title: $t('contextMenu.replaceAudio'),
-      filters: [{ name: $t('common.audioFiles'), extensions: ['mp3', 'wav', 'ogg'] }],
+      filters: [{ name: $t('common.audioFiles'), extensions: ['mp3', 'wav', 'ogg', 'flac', 'm4a'] }],
     })
-    const nextPath = pickOpenPath(selected)
+    const rawPath = pickOpenPath(selected)
+    if (!rawPath) return
+    const baseDir = jsonStore.currentProjectPath
+      ? `${parentDir(jsonStore.currentProjectPath)}/imported_audio`
+      : `${appSettings.projectsPath}/imported_audio`
+    const nextPath = await stageUriToLocal(rawPath, baseDir, `${sound.name || 'sound'}.mp3`)
     if (!nextPath || nextPath === sound.path) return
     if (sound.id) {
       window.dispatchEvent(new CustomEvent('sn:stop-sound-id', { detail: sound.id }))

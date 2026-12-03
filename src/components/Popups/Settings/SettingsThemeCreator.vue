@@ -369,9 +369,13 @@ import {
   type ThemeTokens,
 } from '~/utils/themeTokens'
 import { leadHue, shiftColorRecord } from '~/utils/hue'
+import { isMobile } from '~/utils/platform'
+import { readTextFromUriOrPath, stageUriToLocal, writeTextToUriOrPath } from '~/utils/androidUri'
 
 const { t } = useI18n()
+const appStore = useAppStore()
 const appSettings = useAppSettingsStore()
+const mobileMode = computed(() => isMobile())
 
 function joinPath(base: string, ...parts: string[]) {
   const sep = base.includes('\\') ? '\\' : '/'
@@ -705,7 +709,9 @@ async function uploadFont() {
     await invoke('make_dir_abs', { path: appSettings.fontsPath })
     let added = 0
     for (const src of paths) {
-      const dst = await invoke<string>('copy_file_abs', { src, dstDir: appSettings.fontsPath })
+      const dst = src.startsWith('content://') || src.startsWith('file://')
+        ? await stageUriToLocal(src, appSettings.fontsPath, 'font.ttf')
+        : await invoke<string>('copy_file_abs', { src, dstDir: appSettings.fontsPath })
       const name = (dst.split(/[\\/]/).pop() ?? '').replace(/\.(ttf|otf)$/i, '')
       try {
         await registerFontFace(name, dst)
@@ -739,6 +745,10 @@ const closePrompt = ref(false)
 
 async function destroyThemeWindow() {
   closePrompt.value = false
+  if (isMobile()) {
+    appStore.closeToolModal()
+    return
+  }
   try {
     await getCurrentWindow().destroy()
   } catch (e) {
@@ -746,7 +756,14 @@ async function destroyThemeWindow() {
   }
 }
 
+function requestClose() {
+  closePrompt.value = true
+}
+
+defineExpose({ requestClose })
+
 onMounted(() => {
+  if (isMobile()) return
   getCurrentWindow().onCloseRequested((event) => {
     event.preventDefault()
     closePrompt.value = true
@@ -846,7 +863,7 @@ async function exportTheme() {
       filters: [{ name: 'CSS', extensions: ['css'] }],
     })
     if (!filePath) return
-    await invoke('write_text_file_abs', { path: filePath, contents: css })
+    await writeTextToUriOrPath(filePath, css)
   } catch (e) {
     console.error('Export failed', e)
   }
@@ -898,13 +915,14 @@ function parsePadding(v: string): [number, number] {
 async function importThemeFromFile() {
   importError.value = ''
   try {
-    const filePath = await open({
+    const selected = await open({
       multiple: false,
       title: t('native.importThemeCss'),
       filters: [{ name: 'CSS Files', extensions: ['css'] }],
     })
+    const filePath = Array.isArray(selected) ? selected[0] : selected
     if (!filePath) return
-    const css = await invoke<string>('read_text_file_abs', { path: filePath as string })
+    const css = await readTextFromUriOrPath(filePath as string)
     const parsed = parseThemeCss(css)
     if (!parsed.primaryColor) {
       importError.value = t('settings.themeCreator.importError') + ' --primary_color'

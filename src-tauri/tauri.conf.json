@@ -39,6 +39,9 @@
   },
   "bundle": {
     "active": true,
+    "android": {
+      "minSdkVersion": 26
+    },
     "createUpdaterArtifacts": false,
     "targets": [
       "nsis",

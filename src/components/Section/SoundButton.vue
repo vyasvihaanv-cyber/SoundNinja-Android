@@ -5,8 +5,12 @@
         :style="btnStyle"
         :data-sound-index="sound.index"
         :data-sound-path="sound.path"
-        @click="$emit('play', $event)"
-        @contextmenu.prevent="(e) => $emit('contextmenu', e)"
+        @click="onClick"
+        @contextmenu.prevent="(e) => onContextMenu(e)"
+        @pointerdown="longPress.onPointerDown"
+        @pointermove="longPress.onPointerMove"
+        @pointerup="longPress.onPointerUp"
+        @pointercancel="longPress.onPointerCancel"
         @mouseenter="hovered = true"
         @mouseleave="hovered = false"
     >
@@ -38,8 +42,9 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { copyText } from '~/utils/clipboard'
+import { createLongPressHandlers } from '~/utils/longPress'
 
 const jsonStore = useJsonHandelingStore()
 const appSettings = useAppSettingsStore()
@@ -64,7 +69,25 @@ const props = defineProps({
   progressPaused: { type: Boolean, default: false },
   missing: { type: Boolean, default: false },
 })
-defineEmits(['play', 'contextmenu'])
+const emit = defineEmits(['play', 'contextmenu'])
+
+const longPress = createLongPressHandlers((pt) => {
+  emit('contextmenu', { clientX: pt.clientX, clientY: pt.clientY, stopPropagation() {} })
+})
+
+onUnmounted(() => {
+  longPress.cancel()
+})
+
+function onClick(e) {
+  if (longPress.consumeSuppressedClick()) return
+  emit('play', e)
+}
+
+function onContextMenu(e) {
+  longPress.cancel()
+  emit('contextmenu', e)
+}
 
 // Hover lives here on purpose. Held in the parent it invalidated a computed
 // spanning every sound, so moving the mouse re-rendered the whole board.

@@ -41,6 +41,13 @@
               @click="appStore.setRelinkActive(true)"
             >{{ $t('relink.title') }}</button>
           </div>
+          <div v-if="mobileMode" class="new-project-row new-project-row--wrap">
+            <button class="settings-btn" @click="triggerAction('sn:save-project')">{{ $t('mobile.saveProject') }}</button>
+            <button class="settings-btn" @click="triggerAction('sn:import-soundboard-zip')">{{ $t('mobile.importZip') }}</button>
+            <button class="settings-btn" @click="triggerAction('sn:export-soundboard-zip')">{{ $t('mobile.exportZip') }}</button>
+            <button class="settings-btn" :disabled="!jsonStore.canUndo" @click="jsonStore.undo()">{{ $t('mobile.undo') }}</button>
+            <button class="settings-btn" :disabled="!jsonStore.canRedo" @click="jsonStore.redo()">{{ $t('mobile.redo') }}</button>
+          </div>
           <div class="new-project-row">
             <input
               v-model="newProjectName"
@@ -72,17 +79,24 @@ import {
   pickProjectFile,
   type ProjectInfo,
 } from '~/utils/projects'
+import { isMobile } from '~/utils/platform'
 
 const { t } = useI18n()
 
 const appStore = useAppStore()
 const jsonStore = useJsonHandelingStore()
 const appSettings = useAppSettingsStore()
+const mobileMode = computed(() => isMobile())
 
 const newProjectName = ref('')
 const errorMessage = ref('')
 
 const projects = computed(() => appSettings.recentProjects ?? [])
+
+function triggerAction(eventName: string) {
+  closeDialog()
+  window.dispatchEvent(new CustomEvent(eventName))
+}
 
 function closeDialog() {
   errorMessage.value = ''

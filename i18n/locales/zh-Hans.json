@@ -656,5 +656,22 @@
     "importing": "正在解压声音板…",
     "exportFailed": "导出声音板失败",
     "importFailed": "导入声音板失败"
+  },
+  "mobile": {
+    "back": "返回",
+    "close": "关闭",
+    "saveProject": "保存项目",
+    "exportZip": "导出 .zip",
+    "importZip": "导入 .zip",
+    "undo": "撤销",
+    "redo": "重做",
+    "recordEditor": "录音编辑器",
+    "themeCreator": "主题编辑器",
+    "playingList": "播放列表",
+    "reorderMode": "排序模式",
+    "reorderDone": "完成排序",
+    "foldersUnsupported": "Android 存储 URI 暂不支持文件夹选择，请选择音频文件或导入 .zip 音效板。",
+    "micPermissionDenied": "录制音频需要麦克风权限。",
+    "hotkeysDesktopOnly": "快捷键仅在连接实体键盘时生效。"
   }
 }

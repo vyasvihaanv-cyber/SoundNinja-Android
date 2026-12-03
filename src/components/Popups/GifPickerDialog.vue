@@ -771,12 +771,22 @@ async function selectLocal(filePath) {
 async function pickLocal() {
   error.value = ''
   try {
-    const filePath = await open({
+    const selected = await open({
       multiple: false,
       title: t('gifPicker.localFile'),
       filters: [{ name: 'Images / GIF', extensions: ['gif', 'webp', 'png', 'jpg', 'jpeg'] }],
     })
-    if (!filePath) return
+    const rawPath = Array.isArray(selected) ? selected[0] : selected
+    if (!rawPath) return
+    let filePath = rawPath
+    if (/^(content|file):\/\//i.test(rawPath)) {
+      const mediaDir = `${appSettings.projectsPath.replace(/[\\/]+$/, '')}/.media`
+      filePath = await invoke('stage_uri_to_local', {
+        uriOrPath: rawPath,
+        destDir: mediaDir,
+        fallbackName: 'image.gif',
+      })
+    }
     const img = await readLocalImage(filePath)
     if (!img) return
     await rememberLocalFile(filePath)

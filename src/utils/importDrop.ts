@@ -2,9 +2,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { tt } from '~/utils/tt'
-import { pickOpenPaths } from '~/utils/projects'
+import { parentDir, pickOpenPaths } from '~/utils/projects'
+import { isAndroid, isMobile } from '~/utils/platform'
+import { isUriPath, stageUrisToLocal } from '~/utils/androidUri'
 import { useAppStore } from '~/stores/app'
 import { useJsonHandelingStore } from '~/stores/jsonHandeling'
+import { useAppSettingsStore } from '~/stores/appSettings'
 import {
   AUDIO_EXTENSIONS,
   NEW_TAB_DEST,
@@ -17,6 +20,7 @@ import {
 } from '~/utils/importReview'
 
 async function restoreFocus() {
+  if (isMobile()) return
   try {
     await getCurrentWindow().setFocus()
   } catch {
@@ -157,6 +161,15 @@ export async function presentImportPaths(paths: string[]) {
   }
 }
 
+function importStagingDir(): string {
+  const jsonStore = useJsonHandelingStore()
+  const appSettings = useAppSettingsStore()
+  const base = jsonStore.currentProjectPath
+    ? parentDir(jsonStore.currentProjectPath)
+    : appSettings.projectsPath
+  return `${base.replace(/[\\/]+$/, '')}/imported_audio`
+}
+
 export async function pickAudioFilesAndPresent() {
   const selected = await open({
     multiple: true,
@@ -164,15 +177,33 @@ export async function pickAudioFilesAndPresent() {
     filters: [{ name: tt('common.audioFiles'), extensions: [...AUDIO_EXTENSIONS] }],
   })
   await restoreFocus()
-  await presentImportPaths(pickOpenPaths(selected))
+  const picked = pickOpenPaths(selected)
+  if (!picked.length) return
+  try {
+    const resolved = picked.some(isUriPath)
+      ? await stageUrisToLocal(picked, importStagingDir(), 'sound.mp3')
+      : picked
+    await presentImportPaths(resolved)
+  } catch (e) {
+    useAppStore().setErrorActive(String(e))
+  }
 }
 
 export async function pickFoldersAndPresent() {
+  if (isAndroid()) {
+    useAppStore().setErrorActive(tt('mobile.foldersUnsupported'))
+    return
+  }
   const selected = await open({
     directory: true,
     multiple: false,
     title: tt('importReview.selectFolders'),
   })
   await restoreFocus()
-  await presentImportPaths(pickOpenPaths(selected))
+  const picked = pickOpenPaths(selected)
+  if (picked.some(isUriPath)) {
+    useAppStore().setErrorActive(tt('mobile.foldersUnsupported'))
+    return
+  }
+  await presentImportPaths(picked)
 }

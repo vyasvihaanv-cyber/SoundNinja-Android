@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -66,12 +66,17 @@ fn safe_extract_path(dest: &Path, rel: &str) -> Result<PathBuf, String> {
 }
 
 #[tauri::command(async)]
-pub fn make_temp_dir() -> Result<String, String> {
+pub fn make_temp_dir(app: AppHandle) -> Result<String, String> {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("soundninja-{ms}"));
+    let base = app
+        .path()
+        .temp_dir()
+        .or_else(|_| app.path().app_cache_dir())
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let dir = base.join(format!("soundninja-{ms}"));
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir.to_string_lossy().to_string())
 }

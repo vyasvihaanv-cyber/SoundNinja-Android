@@ -656,5 +656,22 @@
     "importing": "サウンドボードを展開しています…",
     "exportFailed": "サウンドボードの書き出しに失敗",
     "importFailed": "サウンドボードの読み込みに失敗"
+  },
+  "mobile": {
+    "back": "戻る",
+    "close": "閉じる",
+    "saveProject": "プロジェクトを保存",
+    "exportZip": ".zip をエクスポート",
+    "importZip": ".zip をインポート",
+    "undo": "元に戻す",
+    "redo": "やり直す",
+    "recordEditor": "録音エディター",
+    "themeCreator": "テーマクリエイター",
+    "playingList": "再生リスト",
+    "reorderMode": "並び替えモード",
+    "reorderDone": "並び替え完了",
+    "foldersUnsupported": "Android のストレージ URI ではフォルダー選択を利用できません。音声ファイルを選択するか .zip サウンドボードをインポートしてください。",
+    "micPermissionDenied": "音声を録音するにはマイクの権限が必要です。",
+    "hotkeysDesktopOnly": "キーボードショートカットは外付けキーボード接続時に有効です。"
   }
 }

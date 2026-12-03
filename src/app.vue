@@ -59,6 +59,38 @@
           </div>
         </div>
       </DialogField>
+
+      <!-- Mobile single-WebView tool modals (replaces desktop secondary windows) -->
+      <Teleport to="body">
+        <div v-if="appStore.activeToolModal" class="mobile-tool-modal">
+          <header class="mobile-tool-modal__bar">
+            <button
+              type="button"
+              class="mobile-tool-modal__back"
+              :aria-label="$t('mobile.back')"
+              @click="closeActiveToolModal"
+            >
+              ‹ {{ $t('mobile.back') }}
+            </button>
+            <h2 class="mobile-tool-modal__title">{{ activeToolModalTitle }}</h2>
+            <button
+              type="button"
+              class="mobile-tool-modal__close"
+              :aria-label="$t('mobile.close')"
+              @click="closeActiveToolModal"
+            >
+              ✕
+            </button>
+          </header>
+          <div class="mobile-tool-modal__body">
+            <RecordEditor v-if="appStore.activeToolModal === 'record-editor'" ref="mobileRecordEditorRef" />
+            <SettingsThemeCreator v-else-if="appStore.activeToolModal === 'theme-creator'" ref="mobileThemeCreatorRef" />
+            <div v-else-if="appStore.activeToolModal === 'playing-list'" class="playing-list-window">
+              <PlayingList :items="mobilePlayingItems" window-mode @changed="refreshMobilePlaying" />
+            </div>
+          </div>
+        </div>
+      </Teleport>
     </template>
     <NuxtPage v-if="isMain" v-slot="{ Component }">
       <transition name="fade" mode="out-in">
@@ -115,11 +147,48 @@ import { presentImportPaths, pickAudioFilesAndPresent, pickFoldersAndPresent } f
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { resolveAppLocale } from '~/utils/locales'
 import { publishRemoteState } from '~/utils/remote'
+import { initPlatformFlags, isMobile } from '~/utils/platform'
+import { isUriPath, stageUriToLocal, writeLocalFileToUri } from '~/utils/androidUri'
 
 const jsonStore = useJsonHandelingStore()
 const appStore = useAppStore()
 const appSettings = useAppSettingsStore()
 const { t, setLocale } = useI18n()
+
+const mobileRecordEditorRef = ref(null)
+const mobileThemeCreatorRef = ref(null)
+const mobilePlayingItems = ref([])
+
+const activeToolModalTitle = computed(() => {
+  if (appStore.activeToolModal === 'record-editor') return t('mobile.recordEditor')
+  if (appStore.activeToolModal === 'theme-creator') return t('mobile.themeCreator')
+  if (appStore.activeToolModal === 'playing-list') return t('mobile.playingList')
+  return ''
+})
+
+async function refreshMobilePlaying() {
+  try {
+    mobilePlayingItems.value = (await invoke('get_playing_sounds')) ?? []
+  } catch {
+    mobilePlayingItems.value = []
+  }
+}
+
+watch(() => appStore.activeToolModal, (val) => {
+  if (val === 'playing-list') refreshMobilePlaying()
+})
+
+function closeActiveToolModal() {
+  if (appStore.activeToolModal === 'record-editor' && mobileRecordEditorRef.value?.requestClose) {
+    mobileRecordEditorRef.value.requestClose()
+    return
+  }
+  if (appStore.activeToolModal === 'theme-creator' && mobileThemeCreatorRef.value?.requestClose) {
+    mobileThemeCreatorRef.value.requestClose()
+    return
+  }
+  appStore.closeToolModal()
+}
 
 /**
  * Everything registered outside Vue's own bookkeeping (Tauri event handles,
@@ -491,7 +560,13 @@ async function handleMenuExportSoundboard() {
       for (const row of blobs) await upsertGifBlob(d, row)
     })
     const allEntries = [{ src: tempDb, destRel: 'project.sninja' }, ...entries]
-    await invoke('export_soundboard_zip', { zipPath, entries: allEntries })
+    if (isUriPath(zipPath)) {
+      const localZip = joinOsPath(tempDir, 'export.zip')
+      await invoke('export_soundboard_zip', { zipPath: localZip, entries: allEntries })
+      await writeLocalFileToUri(localZip, zipPath)
+    } else {
+      await invoke('export_soundboard_zip', { zipPath, entries: allEntries })
+    }
   } catch (e) {
     console.error('Export soundboard failed', e)
     appStore.setErrorActive(`${t('soundboard.exportFailed')}\n\n${formatError(e)}`)
@@ -517,15 +592,21 @@ async function handleMenuImportSoundboard() {
     filters: [{ name: 'ZIP', extensions: ['zip'] }],
     multiple: false,
   })
-  const zipPath = Array.isArray(selected) ? selected[0] : selected
-  if (!zipPath) return
+  const rawZipPath = Array.isArray(selected) ? selected[0] : selected
+  if (!rawZipPath) return
 
   transferPopup.value = { title: t('soundboard.importTitle'), label: t('soundboard.importing'), percent: 0 }
   const unlisten = await listen('soundboard_import_progress', (e) => {
     const pct = Number(e?.payload?.percent)
     if (Number.isFinite(pct)) transferPopup.value = { ...transferPopup.value, percent: pct }
   })
+  let tempDir = null
   try {
+    let zipPath = rawZipPath
+    if (isUriPath(rawZipPath)) {
+      tempDir = await invoke('make_temp_dir')
+      zipPath = await stageUriToLocal(rawZipPath, tempDir, 'soundboard.zip')
+    }
     const zipBase = String(zipPath).replace(/^.*[\\/]/, '').replace(/\.zip$/i, '')
     const existing = await listProjects(appSettings.projectsPath)
     const names = new Set(existing.map((p) => safeProjectName(p.name).toLowerCase()))
@@ -546,6 +627,9 @@ async function handleMenuImportSoundboard() {
   } finally {
     unlisten()
     transferPopup.value = null
+    if (tempDir) {
+      try { await invoke('delete_dir_abs', { path: tempDir }) } catch { /* ignore */ }
+    }
   }
 }
 
@@ -634,6 +718,7 @@ function waitForLanguagePick(initial) {
 }
 
 onMounted(async () => {
+  await initPlatformFlags()
   splashLabel.value = t('splash.settings')
   splashPercent.value = 12
   await appSettings.load()
@@ -739,19 +824,30 @@ onMounted(async () => {
   })
   listen('menu_open_themes_folder', () => openPath(appSettings.themesPath).catch(() => {}))
   listen('menu_open_projects_folder', () => openPath(appSettings.projectsPath).catch(() => {}))
-
-  getCurrentWebview().onDragDropEvent((event) => {
-    const kind = event?.payload?.type
-    if (kind === 'enter' || kind === 'over') {
-      appStore.setDropActive(true)
-    } else if (kind === 'leave') {
-      appStore.setDropActive(false)
-    } else if (kind === 'drop') {
-      appStore.setDropActive(false)
-      const paths = event?.payload?.paths
-      if (Array.isArray(paths) && paths.length) presentImportPaths(paths)
+  listen('playing_changed', (e) => {
+    if (appStore.activeToolModal === 'playing-list') {
+      mobilePlayingItems.value = Array.isArray(e?.payload) ? e.payload : []
     }
-  }).then((unlisten) => teardown.push(unlisten)).catch(() => {})
+  })
+
+  window.addEventListener('sn:save-project', handleMenuSave)
+  window.addEventListener('sn:import-soundboard-zip', handleMenuImportSoundboard)
+  window.addEventListener('sn:export-soundboard-zip', handleMenuExportSoundboard)
+
+  if (!isMobile()) {
+    getCurrentWebview().onDragDropEvent((event) => {
+      const kind = event?.payload?.type
+      if (kind === 'enter' || kind === 'over') {
+        appStore.setDropActive(true)
+      } else if (kind === 'leave') {
+        appStore.setDropActive(false)
+      } else if (kind === 'drop') {
+        appStore.setDropActive(false)
+        const paths = event?.payload?.paths
+        if (Array.isArray(paths) && paths.length) presentImportPaths(paths)
+      }
+    }).then((unlisten) => teardown.push(unlisten)).catch(() => {})
+  }
 
   window.addEventListener('keydown', onHotkeyKeydown, true)
   await syncGlobalSoundHotkeys()
@@ -780,18 +876,20 @@ onMounted(async () => {
     (on) => { if (on) scheduleRemotePublish() },
   ))
 
-  // Prompt to save unsaved changes before the window closes.
-  const mainWindow = getCurrentWindow()
-  let allowClose = false
-  mainWindow.onCloseRequested(async (event) => {
-    if (allowClose || !jsonStore.dirty) return
-    event.preventDefault()
-    const choice = await confirmUnsaved()
-    if (choice === 'cancel') return
-    if (choice === 'save' && !(await persistOrReport())) return
-    allowClose = true
-    await mainWindow.destroy()
-  })
+  // Prompt to save unsaved changes before the window closes (desktop only).
+  if (!isMobile()) {
+    const mainWindow = getCurrentWindow()
+    let allowClose = false
+    mainWindow.onCloseRequested(async (event) => {
+      if (allowClose || !jsonStore.dirty) return
+      event.preventDefault()
+      const choice = await confirmUnsaved()
+      if (choice === 'cancel') return
+      if (choice === 'save' && !(await persistOrReport())) return
+      allowClose = true
+      await mainWindow.destroy()
+    })
+  }
 
   // Live theme preview coming from the Theme Creator window.
   listen('theme_preview', (e) => {
@@ -837,8 +935,8 @@ onMounted(async () => {
     }).catch(() => {})
   })
 
-  // Optional silent update check after startup settles (popup only if update exists).
-  if (appSettings.checkUpdatesOnStart !== false) {
+  // Optional silent update check after startup settles (desktop only).
+  if (!isMobile() && appSettings.checkUpdatesOnStart !== false) {
     setTimeout(() => {
       updateDialogRef.value?.checkOnStart?.()
     }, 2500)
@@ -877,6 +975,9 @@ onUnmounted(() => {
   }
   if (isMain.value) {
     window.removeEventListener('keydown', onHotkeyKeydown, true)
+    window.removeEventListener('sn:save-project', handleMenuSave)
+    window.removeEventListener('sn:import-soundboard-zip', handleMenuImportSoundboard)
+    window.removeEventListener('sn:export-soundboard-zip', handleMenuExportSoundboard)
   }
   for (const release of teardown.splice(0)) {
     try { release() } catch { /* already gone */ }

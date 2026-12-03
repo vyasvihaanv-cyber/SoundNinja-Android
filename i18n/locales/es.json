@@ -656,5 +656,22 @@
     "importing": "Descomprimiendo soundboard…",
     "exportFailed": "Error al exportar el soundboard",
     "importFailed": "Error al importar el soundboard"
+  },
+  "mobile": {
+    "back": "Atrás",
+    "close": "Cerrar",
+    "saveProject": "Guardar proyecto",
+    "exportZip": "Exportar .zip",
+    "importZip": "Importar .zip",
+    "undo": "Deshacer",
+    "redo": "Rehacer",
+    "recordEditor": "Editor de grabación",
+    "themeCreator": "Creador de temas",
+    "playingList": "Lista de reproducción",
+    "reorderMode": "Modo reordenar",
+    "reorderDone": "Listo",
+    "foldersUnsupported": "La selección de carpetas no está disponible con URIs de Android. Selecciona archivos de audio o importa un soundboard .zip.",
+    "micPermissionDenied": "Se requiere permiso de micrófono para grabar audio.",
+    "hotkeysDesktopOnly": "Los atajos de teclado se aplican cuando hay un teclado físico conectado."
   }
 }

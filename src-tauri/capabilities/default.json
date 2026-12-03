@@ -47,11 +47,6 @@
         "sql:allow-select",
         "sql:allow-close",
         "os:default",
-        "updater:default",
-        "process:default",
-        "global-shortcut:allow-is-registered",
-        "global-shortcut:allow-register",
-        "global-shortcut:allow-unregister",
-        "global-shortcut:allow-unregister-all"
+        "process:default"
     ]
 }

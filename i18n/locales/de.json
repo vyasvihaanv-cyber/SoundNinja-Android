@@ -656,5 +656,22 @@
     "importing": "Soundboard wird entpackt…",
     "exportFailed": "Soundboard-Export fehlgeschlagen",
     "importFailed": "Soundboard-Import fehlgeschlagen"
+  },
+  "mobile": {
+    "back": "Zurück",
+    "close": "Schließen",
+    "saveProject": "Projekt speichern",
+    "exportZip": ".zip exportieren",
+    "importZip": ".zip importieren",
+    "undo": "Rückgängig",
+    "redo": "Wiederholen",
+    "recordEditor": "Aufnahme-Editor",
+    "themeCreator": "Theme-Creator",
+    "playingList": "Wiedergabeliste",
+    "reorderMode": "Sortiermodus",
+    "reorderDone": "Sortieren fertig",
+    "foldersUnsupported": "Ordnerauswahl wird über Android-Speicher-URIs nicht unterstützt. Bitte Audiodateien auswählen oder ein .zip-Soundboard importieren.",
+    "micPermissionDenied": "Für Audioaufnahmen ist eine Mikrofonberechtigung erforderlich.",
+    "hotkeysDesktopOnly": "Tastaturkürzel gelten nur, wenn eine Hardware-Tastatur angeschlossen ist."
   }
 }

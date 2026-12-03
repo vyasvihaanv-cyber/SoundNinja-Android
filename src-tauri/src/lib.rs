@@ -3,7 +3,58 @@ pub mod fsx;
 pub mod gifcache;
 pub mod hotkeys;
 pub mod httpx;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod menu;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub mod menu {
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Clone, Debug, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub struct RecentProject {
+        pub path: String,
+        pub name: String,
+    }
+
+    pub fn setup(_app: &mut tauri::App) -> tauri::Result<()> {
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn rebuild_menu(_app: tauri::AppHandle, _lang: String) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn set_recent_projects(
+        _app: tauri::AppHandle,
+        _recents: Vec<RecentProject>,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn set_window_chrome(
+        _app: tauri::AppHandle,
+        _native_chrome: bool,
+        _hidden: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn strip_window_menu(_app: tauri::AppHandle) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub async fn strip_window_menu_for(
+        _app: tauri::AppHandle,
+        _label: String,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+}
 pub mod paths;
 pub mod remote;
 pub mod soundboard;
@@ -131,10 +182,13 @@ fn shutdown(app: &tauri::AppHandle) {
     audio::record::abort_recording();
     let _ = audio::cache::clear_sound_cache();
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         use tauri_plugin_global_shortcut::GlobalShortcutExt;
         let _ = app.global_shortcut().unregister_all();
     }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = app;
 
     // The remote server owns a tokio task; give it a bounded moment to close
     // its listener so the port is free if the app is restarted right away.
@@ -143,17 +197,23 @@ fn shutdown(app: &tauri::AppHandle) {
     });
 }
 
-/// Desktop entry used by `main.rs`. Same plugins and commands as before.
+/// Entry used by `main.rs` on desktop and `lib.rs` mobile_entry_point on Android/iOS.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
         .plugin(tauri_plugin_sql::Builder::default().build())
-        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_process::init());
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build());
+
+    builder
         .setup(|app| {
             // On macOS keep native decorations (traffic lights) — the custom
             // HTML title bar in TitleBar.vue only renders on Windows/Linux.
@@ -253,6 +313,7 @@ pub fn run() {
             fsx::read_text_file_abs,
             fsx::read_file_base64_abs,
             fsx::write_text_file_abs,
+            fsx::write_file_base64_abs,
             fsx::path_exists_abs,
             fsx::paths_exist_abs,
             fsx::get_sound_file_meta,
@@ -265,6 +326,10 @@ pub fn run() {
             fsx::delete_file_abs,
             fsx::delete_dir_abs,
             fsx::inspect_import_drop,
+            fsx::stage_uri_to_local,
+            fsx::write_local_file_to_uri,
+            fsx::read_text_from_uri,
+            fsx::write_text_to_uri,
             httpx::download_url_bytes,
             httpx::http_get_text,
             gifcache::gif_cache_paths,

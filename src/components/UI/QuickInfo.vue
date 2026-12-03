@@ -29,6 +29,8 @@
 </template>
 
 <script setup lang="ts">
+import { isMobile } from '~/utils/platform'
+
 const props = defineProps<{
   text: string
   /** Show tip below the trigger instead of above. */
@@ -110,7 +112,7 @@ async function clampToViewport() {
 }
 
 async function onEnter() {
-  if (!props.fixed) return
+  if (isMobile() || !props.fixed) return
   place()
   open.value = true
   await nextTick()

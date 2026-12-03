@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { tt } from '~/utils/tt'
+import { isMobile } from '~/utils/platform'
 
 export type SecondaryWindowSpec = {
   label: string
@@ -57,11 +58,22 @@ function chromeDecorations(): boolean {
 /**
  * Show + focus a tool window, creating it if needed.
  *
- * Creation happens in Rust (`open_tool_window`): a window built from JS gets
- * wry's default WebView2 command line, which no longer matches the environment
- * the main window created, and WebView2 then silently drops the window.
+ * On mobile (Android/iOS), secondary WebView windows do not exist, so tool
+ * views open as full-screen in-app modal overlays inside the main WebView.
  */
 export async function openSecondaryWindow(spec: SecondaryWindowSpec): Promise<void> {
+  if (isMobile()) {
+    const appStore = useAppStore()
+    if (
+      spec.label === 'record-editor'
+      || spec.label === 'theme-creator'
+      || spec.label === 'playing-list'
+    ) {
+      appStore.openToolModal(spec.label)
+    }
+    return
+  }
+
   const pending = inflight.get(spec.label)
   if (pending) return pending
 
@@ -94,6 +106,13 @@ export async function openSecondaryWindow(spec: SecondaryWindowSpec): Promise<vo
 
 /** Destroy a secondary window so its WebView2 process is released. */
 export async function destroySecondaryWindow(label: string): Promise<void> {
+  if (isMobile()) {
+    const appStore = useAppStore()
+    if (appStore.activeToolModal === label) {
+      appStore.closeToolModal()
+    }
+    return
+  }
   const win = await WebviewWindow.getByLabel(label)
   if (!win) return
   await win.destroy()
