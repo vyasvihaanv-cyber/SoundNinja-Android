@@ -7,6 +7,9 @@
  */
 
 import { WebSqlEngine } from './webSqlStore'
+import { deleteAudioBlob, getAllAudioBlobs, putAudioBlob } from './webAudioBlobStore'
+import { computePlaybackWindow } from './padAudioFeatures'
+import type { FxPreset } from './db'
 
 type CallbackFn = (payload: unknown) => void
 
@@ -22,12 +25,19 @@ interface PlayingTrack {
   looping: boolean
   volume: number
   durationSecs: number
+  cueStartSecs: number
+  cueEndSecs?: number
+  fadeInSecs: number
+  fadeOutSecs: number
+  playbackRate: number
+  fxPreset: FxPreset
   startedAtMs: number
   offsetSecs: number
   timer: ReturnType<typeof setTimeout> | null
   audio: HTMLAudioElement | null
   gainNode: GainNode | null
   sourceNode: AudioBufferSourceNode | null
+  extraNodes: AudioNode[]
 }
 
 interface DemoSoundSpec {
@@ -172,12 +182,30 @@ export function installTauriWebShim(): void {
 
   // Virtual filesystem state
   const textFiles = new Map<string, string>()
-  const binaryFiles = new Map<string, { url: string; file?: File; size: number; mtime: number; durationSecs?: number; b64?: string }>()
+  const binaryFiles = new Map<string, { url: string; file?: Blob; size: number; mtime: number; durationSecs?: number; b64?: string; decoded?: AudioBuffer }>()
   const directories = new Set<string>([DEFAULT_PROJECTS_PATH, DEFAULT_THEMES_PATH, `${DEFAULT_THEMES_PATH}/fonts`, `${DEFAULT_PROJECTS_PATH}/Default`])
   const gifCacheMap = new Map<string, { id: string; mime: string; path: string; posterPath: string }>()
 
+  // Hydrate previously uploaded browser audio blobs from IndexedDB asynchronously.
+  const hydratePromise = getAllAudioBlobs()
+    .then((rows) => {
+      for (const row of rows) {
+        if (!row?.path || !row.blob || binaryFiles.has(row.path)) continue
+        const url = URL.createObjectURL(row.blob)
+        binaryFiles.set(row.path, {
+          url,
+          file: row.blob,
+          size: row.size || row.blob.size,
+          mtime: row.mtime || Date.now(),
+          durationSecs: row.durationSecs,
+        })
+      }
+    })
+    .catch(() => { /* ignore IndexedDB errors */ })
+
   // Audio playback state
   let audioCtx: AudioContext | null = null
+  let reverbImpulse: AudioBuffer | null = null
   let masterVolume = 1
   const playing = new Map<string, PlayingTrack>()
 
@@ -235,7 +263,7 @@ export function installTauriWebShim(): void {
 
   function currentTrackPosition(track: PlayingTrack): number {
     if (track.paused) return track.offsetSecs
-    const elapsed = (performance.now() - track.startedAtMs) / 1000
+    const elapsed = ((performance.now() - track.startedAtMs) / 1000) * track.playbackRate
     const pos = track.offsetSecs + elapsed
     if (track.durationSecs > 0 && track.looping) {
       return pos % track.durationSecs
@@ -257,6 +285,89 @@ export function installTauriWebShim(): void {
     emitEvent('playing_changed', getPlayingSnapshot())
   }
 
+  function getReverbImpulse(ctx: AudioContext): AudioBuffer {
+    if (reverbImpulse && reverbImpulse.sampleRate === ctx.sampleRate) return reverbImpulse
+    const len = Math.floor(ctx.sampleRate * 1.4)
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate)
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch)
+      for (let i = 0; i < len; i++) {
+        const decay = Math.pow(1 - i / len, 2.6)
+        data[i] = (Math.random() * 2 - 1) * decay * 0.5
+      }
+    }
+    reverbImpulse = buf
+    return buf
+  }
+
+  function connectFxChain(ctx: AudioContext, input: AudioNode, output: AudioNode, preset: FxPreset): AudioNode[] {
+    const nodes: AudioNode[] = []
+    if (preset === 'radio') {
+      const hp = ctx.createBiquadFilter()
+      hp.type = 'highpass'
+      hp.frequency.value = 450
+      const bp = ctx.createBiquadFilter()
+      bp.type = 'bandpass'
+      bp.frequency.value = 1450
+      bp.Q.value = 1.6
+      const comp = ctx.createDynamicsCompressor()
+      comp.threshold.value = -24
+      comp.ratio.value = 8
+      input.connect(hp)
+      hp.connect(bp)
+      bp.connect(comp)
+      comp.connect(output)
+      nodes.push(hp, bp, comp)
+      return nodes
+    }
+    if (preset === 'bassboost') {
+      const low = ctx.createBiquadFilter()
+      low.type = 'lowshelf'
+      low.frequency.value = 150
+      low.gain.value = 10
+      input.connect(low)
+      low.connect(output)
+      nodes.push(low)
+      return nodes
+    }
+    if (preset === 'echo') {
+      const dry = ctx.createGain()
+      dry.gain.value = 0.85
+      const delay = ctx.createDelay(1.0)
+      delay.delayTime.value = 0.22
+      const fb = ctx.createGain()
+      fb.gain.value = 0.36
+      const wet = ctx.createGain()
+      wet.gain.value = 0.45
+      input.connect(dry)
+      dry.connect(output)
+      input.connect(delay)
+      delay.connect(fb)
+      fb.connect(delay)
+      delay.connect(wet)
+      wet.connect(output)
+      nodes.push(dry, delay, fb, wet)
+      return nodes
+    }
+    if (preset === 'reverb') {
+      const dry = ctx.createGain()
+      dry.gain.value = 0.75
+      const wet = ctx.createGain()
+      wet.gain.value = 0.45
+      const conv = ctx.createConvolver()
+      conv.buffer = getReverbImpulse(ctx)
+      input.connect(dry)
+      dry.connect(output)
+      input.connect(conv)
+      conv.connect(wet)
+      wet.connect(output)
+      nodes.push(dry, wet, conv)
+      return nodes
+    }
+    input.connect(output)
+    return nodes
+  }
+
   function teardownTrackNodes(track: PlayingTrack) {
     if (track.timer) {
       clearTimeout(track.timer)
@@ -274,7 +385,14 @@ export function installTauriWebShim(): void {
       } catch { /* ignore */ }
       track.sourceNode = null
     }
-    track.gainNode = null
+    for (const node of track.extraNodes) {
+      try { node.disconnect() } catch { /* ignore */ }
+    }
+    track.extraNodes = []
+    if (track.gainNode) {
+      try { track.gainNode.disconnect() } catch { /* ignore */ }
+      track.gainNode = null
+    }
   }
 
   function stopTrack(path: string, emitFinished = false) {
@@ -296,6 +414,62 @@ export function installTauriWebShim(): void {
     emitPlayingChanged()
   }
 
+  function playWebAudioBuffer(ctx: AudioContext, buf: AudioBuffer, track: PlayingTrack) {
+    const win = computePlaybackWindow({
+      durationSecs: buf.duration,
+      cueStartSecs: track.cueStartSecs,
+      cueEndSecs: track.cueEndSecs,
+      playbackRate: track.playbackRate,
+    })
+    track.durationSecs = win.clipDurationSecs || buf.duration
+
+    const src = ctx.createBufferSource()
+    src.buffer = buf
+    src.playbackRate.value = win.playbackRate
+    src.loop = track.looping
+    if (track.looping && win.clipDurationSecs > 0) {
+      src.loopStart = win.startSecs
+      src.loopEnd = Math.min(buf.duration, win.startSecs + win.clipDurationSecs)
+    }
+
+    const gain = ctx.createGain()
+    const targetGain = Math.max(0.0001, Math.min(1, track.volume * masterVolume))
+    const now = ctx.currentTime
+    const fadeIn = Math.max(0, Math.min(track.fadeInSecs, win.effectiveDurationSecs * 0.5))
+    const fadeOut = Math.max(0, Math.min(track.fadeOutSecs, win.effectiveDurationSecs * 0.5))
+
+    if (fadeIn > 0.01) {
+      gain.gain.setValueAtTime(0.0001, now)
+      gain.gain.linearRampToValueAtTime(targetGain, now + fadeIn)
+    } else {
+      gain.gain.setValueAtTime(targetGain, now)
+    }
+
+    if (!track.looping && fadeOut > 0.01 && win.effectiveDurationSecs > fadeOut + 0.02) {
+      const fadeOutStart = now + Math.max(fadeIn, win.effectiveDurationSecs - fadeOut)
+      gain.gain.setValueAtTime(targetGain, fadeOutStart)
+      gain.gain.linearRampToValueAtTime(0.0001, now + win.effectiveDurationSecs)
+    }
+
+    const extra = connectFxChain(ctx, src, gain, track.fxPreset)
+    gain.connect(ctx.destination)
+
+    const startOffset = Math.min(
+      Math.max(0, win.startSecs + track.offsetSecs),
+      Math.max(0, buf.duration - 0.02),
+    )
+    const remainingClip = Math.max(0.05, win.clipDurationSecs - track.offsetSecs)
+
+    if (track.looping) {
+      src.start(0, startOffset)
+    } else {
+      src.start(0, startOffset, remainingClip)
+    }
+    track.sourceNode = src
+    track.gainNode = gain
+    track.extraNodes = extra
+  }
+
   function startTrackPlayback(track: PlayingTrack) {
     teardownTrackNodes(track)
     track.paused = false
@@ -304,20 +478,38 @@ export function installTauriWebShim(): void {
     const demo = DEMO_BY_PATH.get(track.path)
     const uploaded = binaryFiles.get(track.path)
 
-    if (uploaded?.url) {
-      const audio = track.audio || new Audio(uploaded.url)
-      audio.loop = track.looping
-      audio.volume = Math.max(0, Math.min(1, track.volume * masterVolume))
-      audio.currentTime = Math.min(track.offsetSecs, Math.max(0, (audio.duration || track.durationSecs) - 0.05))
-      audio.onended = () => {
-        if (!track.looping) stopTrack(track.path, true)
+    if (uploaded) {
+      const ctx = getAudioContext()
+      if (ctx && uploaded.decoded) {
+        try {
+          playWebAudioBuffer(ctx, uploaded.decoded, track)
+          scheduleTimerEnd(track)
+          return
+        } catch { /* fall through to HTMLAudioElement */ }
       }
-      track.audio = audio
-      audio.play().catch(() => {
-        // Autoplay or headless browser without audio sink: fall back to timer progression
-        scheduleTimerEnd(track)
-      })
-      return
+      if (ctx && uploaded.file) {
+        uploaded.file
+          .arrayBuffer()
+          .then((ab) => ctx.decodeAudioData(ab.slice(0)))
+          .then((decoded) => {
+            uploaded.decoded = decoded
+            uploaded.durationSecs = decoded.duration
+            if (playing.get(track.path) !== track || track.paused) return
+            teardownTrackNodes(track)
+            playWebAudioBuffer(ctx, decoded, track)
+            scheduleTimerEnd(track)
+            emitPlayingChanged()
+          })
+          .catch(() => {
+            if (playing.get(track.path) !== track || track.paused) return
+            startHtmlAudioFallback(track, uploaded.url)
+          })
+        return
+      }
+      if (uploaded.url) {
+        startHtmlAudioFallback(track, uploaded.url)
+        return
+      }
     }
 
     if (demo) {
@@ -325,17 +517,7 @@ export function installTauriWebShim(): void {
       if (ctx) {
         try {
           const buf = createDemoAudioBuffer(ctx, demo)
-          const src = ctx.createBufferSource()
-          src.buffer = buf
-          src.loop = track.looping
-          const gain = ctx.createGain()
-          gain.gain.value = Math.max(0, Math.min(1, track.volume * masterVolume))
-          src.connect(gain)
-          gain.connect(ctx.destination)
-          const offset = track.offsetSecs % Math.max(0.05, demo.durationSecs)
-          src.start(0, offset)
-          track.sourceNode = src
-          track.gainNode = gain
+          playWebAudioBuffer(ctx, buf, track)
         } catch {
           /* headless audio fallback handled by timer below */
         }
@@ -345,9 +527,29 @@ export function installTauriWebShim(): void {
     scheduleTimerEnd(track)
   }
 
+  function startHtmlAudioFallback(track: PlayingTrack, url: string) {
+    const audio = track.audio || new Audio(url)
+    audio.loop = track.looping
+    audio.playbackRate = track.playbackRate
+    audio.volume = Math.max(0, Math.min(1, track.volume * masterVolume))
+    const startAt = Math.max(0, track.cueStartSecs + track.offsetSecs)
+    audio.currentTime = Math.min(startAt, Math.max(0, (audio.duration || track.durationSecs) - 0.05))
+    audio.onended = () => {
+      if (!track.looping) stopTrack(track.path, true)
+    }
+    track.audio = audio
+    audio.play().catch(() => {
+      scheduleTimerEnd(track)
+    })
+    if (track.cueEndSecs && track.cueEndSecs > startAt && !track.looping) {
+      scheduleTimerEnd(track)
+    }
+  }
+
   function scheduleTimerEnd(track: PlayingTrack) {
     if (track.looping) return
-    const remainingMs = Math.max(50, (track.durationSecs - track.offsetSecs) * 1000)
+    const remainingClip = Math.max(0.05, track.durationSecs - track.offsetSecs)
+    const remainingMs = Math.max(50, (remainingClip / track.playbackRate) * 1000)
     track.timer = setTimeout(() => {
       stopTrack(track.path, true)
     }, remainingMs)
@@ -373,7 +575,7 @@ export function installTauriWebShim(): void {
     sql.execute(dbUrl, 'CREATE TABLE IF NOT EXISTS tabs (name TEXT PRIMARY KEY, color TEXT, position INTEGER, button_align TEXT)')
     sql.execute(
       dbUrl,
-      'CREATE TABLE IF NOT EXISTS sounds (path TEXT PRIMARY KEY, name TEXT, volume REAL, color TEXT, global_index INTEGER, active INTEGER, sound_id TEXT, gif_id TEXT, gif_pos_x REAL, gif_pos_y REAL, added_at INTEGER, file_size INTEGER, duration_secs REAL, looping INTEGER)',
+      'CREATE TABLE IF NOT EXISTS sounds (path TEXT PRIMARY KEY, name TEXT, volume REAL, color TEXT, global_index INTEGER, active INTEGER, sound_id TEXT, gif_id TEXT, gif_pos_x REAL, gif_pos_y REAL, added_at INTEGER, file_size INTEGER, duration_secs REAL, looping INTEGER, channel TEXT, cue_start REAL, cue_end REAL, fade_in REAL, fade_out REAL, playback_rate REAL, fx_preset TEXT, pool_paths TEXT, pool_mode TEXT, midi_binding TEXT, gamepad_binding TEXT)',
     )
     sql.execute(dbUrl, 'CREATE TABLE IF NOT EXISTS sound_tabs (sound_path TEXT, tab TEXT, tab_index INTEGER)')
     sql.execute(
@@ -383,6 +585,7 @@ export function installTauriWebShim(): void {
     sql.execute(dbUrl, 'CREATE TABLE IF NOT EXISTS gif_blobs (id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NULL, poster TEXT, byte_len INTEGER)')
     sql.execute(dbUrl, 'CREATE TABLE IF NOT EXISTS tags (id TEXT PRIMARY KEY, name TEXT, color TEXT)')
     sql.execute(dbUrl, 'CREATE TABLE IF NOT EXISTS sound_tags (sound_path TEXT, tag_id TEXT)')
+    sql.execute(dbUrl, 'CREATE TABLE IF NOT EXISTS waveform_peaks (cache_key TEXT PRIMARY KEY, path TEXT, buckets INTEGER, peaks TEXT)')
 
     sql.execute(dbUrl, 'INSERT INTO tabs (name, color, position, button_align) VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)', [
       'FX', null, 0, null,
@@ -400,7 +603,7 @@ export function installTauriWebShim(): void {
         sql.execute(dbUrl, 'INSERT INTO sound_tabs (sound_path, tab, tab_index) VALUES ($1, $2, $3)', [s.path, tab, idx])
       }
     })
-    sql.execute(dbUrl, 'PRAGMA user_version = 1')
+    sql.execute(dbUrl, 'PRAGMA user_version = 2')
 
     try {
       if (typeof localStorage !== 'undefined') localStorage.setItem(DEMO_SEED_KEY, '1')
@@ -438,11 +641,21 @@ export function installTauriWebShim(): void {
         const paths = files.map((file) => {
           const vpath = `/web/uploads/${Date.now()}_${file.name}`
           const url = URL.createObjectURL(file)
+          const mtime = file.lastModified || Date.now()
           binaryFiles.set(vpath, {
             url,
             file,
             size: file.size,
-            mtime: file.lastModified || Date.now(),
+            mtime,
+          })
+          // Persist uploaded audio blob in IndexedDB so it survives page reloads.
+          void putAudioBlob({
+            path: vpath,
+            blob: file,
+            name: file.name,
+            mime: file.type || 'audio/mpeg',
+            size: file.size,
+            mtime,
           })
           return vpath
         })
@@ -455,7 +668,7 @@ export function installTauriWebShim(): void {
     })
   }
 
-  function fileToBase64(file: File): Promise<string> {
+  function fileToBase64(file: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => {
@@ -600,6 +813,7 @@ export function installTauriWebShim(): void {
       return dir
     }
     if (cmd === 'path_exists_abs') {
+      await hydratePromise
       const p = String(args.path || '').replace(/\\/g, '/')
       if (DEMO_BY_PATH.has(p) || binaryFiles.has(p) || textFiles.has(p) || directories.has(p)) return true
       if (sql.hasDatabase('sqlite:' + p)) return true
@@ -607,6 +821,7 @@ export function installTauriWebShim(): void {
       return false
     }
     if (cmd === 'paths_exist_abs') {
+      await hydratePromise
       const list = Array.isArray(args.paths) ? args.paths : []
       return list.map((raw) => {
         const p = String(raw || '').replace(/\\/g, '/')
@@ -638,6 +853,7 @@ export function installTauriWebShim(): void {
       textFiles.delete(p)
       binaryFiles.delete(p)
       sql.deleteDatabase('sqlite:' + p)
+      void deleteAudioBlob(p)
       return null
     }
     if (cmd === 'delete_dir_abs') {
@@ -725,11 +941,23 @@ export function installTauriWebShim(): void {
       return null
     }
     if (cmd === 'play_sound') {
+      await hydratePromise
       const soundPath = String(args.soundPath || '')
       const active = Boolean(args.active)
       const overlap = Boolean(args.overlap)
       const volume = typeof args.volume === 'number' ? args.volume : 1
       const looping = Boolean(args.looping)
+      const cueStartSecs = typeof args.cueStartSecs === 'number' && args.cueStartSecs > 0 ? args.cueStartSecs : 0
+      const cueEndSecs = typeof args.cueEndSecs === 'number' && args.cueEndSecs > cueStartSecs ? args.cueEndSecs : undefined
+      const fadeInSecs = typeof args.fadeInSecs === 'number' && args.fadeInSecs > 0 ? args.fadeInSecs : 0
+      const fadeOutSecs = typeof args.fadeOutSecs === 'number' && args.fadeOutSecs > 0 ? args.fadeOutSecs : 0
+      const playbackRate = typeof args.playbackRate === 'number' && args.playbackRate > 0
+        ? Math.max(0.5, Math.min(2.0, args.playbackRate))
+        : 1
+      const rawFx = String(args.fxPreset || 'none')
+      const fxPreset: FxPreset = (rawFx === 'radio' || rawFx === 'reverb' || rawFx === 'echo' || rawFx === 'bassboost')
+        ? rawFx
+        : 'none'
 
       if (active) {
         stopTrack(soundPath, false)
@@ -748,25 +976,38 @@ export function installTauriWebShim(): void {
 
       const demo = DEMO_BY_PATH.get(soundPath)
       const uploaded = binaryFiles.get(soundPath)
-      const durationSecs = demo?.durationSecs ?? uploaded?.durationSecs ?? 1.2
+      const rawDuration = demo?.durationSecs ?? uploaded?.durationSecs ?? 1.2
+      const win = computePlaybackWindow({
+        durationSecs: rawDuration,
+        cueStartSecs,
+        cueEndSecs,
+        playbackRate,
+      })
 
       const track: PlayingTrack = {
         path: soundPath,
         paused: false,
         looping,
         volume,
-        durationSecs,
+        durationSecs: win.clipDurationSecs || rawDuration,
+        cueStartSecs: win.startSecs,
+        cueEndSecs: cueEndSecs,
+        fadeInSecs,
+        fadeOutSecs,
+        playbackRate: win.playbackRate,
+        fxPreset,
         startedAtMs: performance.now(),
         offsetSecs: 0,
         timer: null,
         audio: null,
         gainNode: null,
         sourceNode: null,
+        extraNodes: [],
       }
       playing.set(soundPath, track)
       startTrackPlayback(track)
       emitPlayingChanged()
-      return durationSecs
+      return win.effectiveDurationSecs || rawDuration
     }
     if (cmd === 'stop_all') {
       stopAllTracks()

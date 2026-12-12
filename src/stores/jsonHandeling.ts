@@ -277,8 +277,9 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
       } catch { /* first save may have no file yet */ }
       this.saving = true
       try {
+        const baseline = this.openingSnapshot
         await withProjectDb(path, async (d) => {
-          await saveConfig(d, this.configFile)
+          await saveConfig(d, this.configFile, baseline)
           const keep = this.configFile.files.map((f) => f.gifId).filter((id): id is string => !!id)
           await gcOrphanGifs(d, keep)
         })
@@ -727,6 +728,115 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
       const idx = this.configFile.files.findIndex((f) => f.path === path)
       if (idx < 0) return
       this.setSoundLoop(idx, looping, opts)
+    },
+
+    updateSoundAudioProps(
+      soundindex: number,
+      patch: Partial<
+        Pick<
+          SoundFile,
+          | 'channel'
+          | 'cueStartSecs'
+          | 'cueEndSecs'
+          | 'fadeInSecs'
+          | 'fadeOutSecs'
+          | 'playbackRate'
+          | 'fxPreset'
+          | 'poolPaths'
+          | 'poolMode'
+          | 'midiBinding'
+          | 'gamepadBinding'
+          | 'volume'
+          | 'looping'
+        >
+      >,
+    ) {
+      const file = this.configFile.files[soundindex]
+      if (!file) return
+      this.pushBeforeChange()
+      if ('channel' in patch) {
+        if (patch.channel === 'bgm') file.channel = 'bgm'
+        else delete file.channel
+      }
+      if ('cueStartSecs' in patch) {
+        const v = Number(patch.cueStartSecs)
+        if (Number.isFinite(v) && v > 0) file.cueStartSecs = v
+        else delete file.cueStartSecs
+      }
+      if ('cueEndSecs' in patch) {
+        const v = Number(patch.cueEndSecs)
+        if (Number.isFinite(v) && v > 0) file.cueEndSecs = v
+        else delete file.cueEndSecs
+      }
+      if ('fadeInSecs' in patch) {
+        const v = Number(patch.fadeInSecs)
+        if (Number.isFinite(v) && v > 0) file.fadeInSecs = v
+        else delete file.fadeInSecs
+      }
+      if ('fadeOutSecs' in patch) {
+        const v = Number(patch.fadeOutSecs)
+        if (Number.isFinite(v) && v > 0) file.fadeOutSecs = v
+        else delete file.fadeOutSecs
+      }
+      if ('playbackRate' in patch) {
+        const v = Number(patch.playbackRate)
+        if (Number.isFinite(v) && Math.abs(v - 1) > 1e-3) {
+          file.playbackRate = Math.max(0.5, Math.min(2.0, v))
+        } else {
+          delete file.playbackRate
+        }
+      }
+      if ('fxPreset' in patch) {
+        if (patch.fxPreset && patch.fxPreset !== 'none') file.fxPreset = patch.fxPreset
+        else delete file.fxPreset
+      }
+      if ('poolPaths' in patch) {
+        const cleaned = (patch.poolPaths ?? []).map(String).filter((p) => p && p !== file.path)
+        const unique = [...new Set(cleaned)]
+        if (unique.length) file.poolPaths = unique
+        else delete file.poolPaths
+      }
+      if ('poolMode' in patch) {
+        if (patch.poolMode === 'sequential') file.poolMode = 'sequential'
+        else delete file.poolMode
+      }
+      if ('midiBinding' in patch) {
+        const b = String(patch.midiBinding ?? '').trim()
+        if (b) file.midiBinding = b
+        else delete file.midiBinding
+      }
+      if ('gamepadBinding' in patch) {
+        const b = String(patch.gamepadBinding ?? '').trim()
+        if (b) file.gamepadBinding = b
+        else delete file.gamepadBinding
+      }
+      if ('volume' in patch && Number.isFinite(Number(patch.volume))) {
+        file.volume = Math.max(0, Math.min(1, Number(patch.volume)))
+      }
+      if ('looping' in patch) {
+        file.looping = !!patch.looping
+      }
+      this.writeConfig()
+    },
+
+    setDuckingSettings(patch: {
+      duckingEnabled?: boolean
+      duckLevel?: number
+      duckAttackMs?: number
+      duckReleaseMs?: number
+    }) {
+      this.pushBeforeChange()
+      if ('duckingEnabled' in patch) this.configFile.settings.duckingEnabled = !!patch.duckingEnabled
+      if ('duckLevel' in patch && Number.isFinite(Number(patch.duckLevel))) {
+        this.configFile.settings.duckLevel = Math.max(0.05, Math.min(0.9, Number(patch.duckLevel)))
+      }
+      if ('duckAttackMs' in patch && Number.isFinite(Number(patch.duckAttackMs))) {
+        this.configFile.settings.duckAttackMs = Math.max(10, Math.min(2000, Math.round(Number(patch.duckAttackMs))))
+      }
+      if ('duckReleaseMs' in patch && Number.isFinite(Number(patch.duckReleaseMs))) {
+        this.configFile.settings.duckReleaseMs = Math.max(50, Math.min(5000, Math.round(Number(patch.duckReleaseMs))))
+      }
+      this.writeConfig()
     },
 
     setSoundColor(soundindex: number, color: string) {

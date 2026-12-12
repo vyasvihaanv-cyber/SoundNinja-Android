@@ -233,6 +233,16 @@
   <path class="cls-1" d="M6 22q-.825 0-1.412-.587T4 20V4q0-.825.588-1.412T6 2h7.175q.4 0 .763.15t.637.425l4.85 4.85q.275.275.425.638t.15.762V20q0 .825-.587 1.413T18 22zm7-14q0 .425.288.713T14 9h4l-5-5zm-2.25 11q.95 0 1.6-.65t.65-1.6V13h2q.425 0 .713-.288T16 12t-.288-.712T15 11h-2q-.425 0-.712.288T12 12v2.875q-.275-.2-.587-.288t-.663-.087q-.95 0-1.6.65t-.65 1.6t.65 1.6t1.6.65"/>
 </svg>
 
+<!-- Split-Screen Script / Document Viewer -->
+<svg v-if="icon === 'script'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" :class="[customClass]" @click="$emit('triggered', icon)">
+  <path class="cls-1" d="M4 20q-.825 0-1.412-.587T2 18V6q0-.825.588-1.412T4 4h16q.825 0 1.413.588T22 6v12q0 .825-.587 1.413T20 20zm7-2V6H4v12zm2 0h7V6h-7zm1.5-8.5h4V8h-4zm0 3h4V11h-4zm0 3h2.5V14h-2.5z"/>
+</svg>
+
+<!-- Audio FX / Sliders -->
+<svg v-if="icon === 'fx'" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" :class="[customClass]" @click="$emit('triggered', icon)">
+  <path class="cls-1" d="M7 21v-8H5v-2h6v2H9v8zm0-12V3h2v6zm6 12v-4h-2v-2h6v2h-2v4zm0-8V3h2v10zm6 8v-9h-2v-2h6v2h-2v9zm0-13V3h2v5z"/>
+</svg>
+
 </template>
 
 <script>

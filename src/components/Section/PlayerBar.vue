@@ -90,6 +90,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { openSecondaryWindow, PLAYING_LIST, RECORD_EDITOR } from '~/utils/secondaryWindows'
 import { PeakLayer, blitPeaks, drawPlayhead, startThrottledClock } from '~/utils/waveformDraw'
+import { loadCachedWaveformPeaks, saveCachedWaveformPeaks, withProjectDb } from '~/utils/db'
 import type { PlayingInfo } from './PlayingList.vue'
 
 const jsonStore = useJsonHandelingStore()
@@ -295,7 +296,20 @@ async function loadWaveform(path: string, knownDuration?: number) {
   }
   try {
     const buckets = playerLarge.value ? 220 : 100
-    peaks.value = (await invoke<number[]>('get_file_waveform_peaks', { path, buckets })) ?? []
+    const dbPath = jsonStore.currentProjectPath
+    let cached: number[] | null = null
+    if (dbPath) {
+      cached = await withProjectDb(dbPath, (d) => loadCachedWaveformPeaks(d, path, buckets)).catch(() => null)
+    }
+    if (cached && cached.length) {
+      peaks.value = cached
+    } else {
+      const fresh = (await invoke<number[]>('get_file_waveform_peaks', { path, buckets })) ?? []
+      peaks.value = fresh
+      if (dbPath && fresh.length) {
+        void withProjectDb(dbPath, (d) => saveCachedWaveformPeaks(d, path, buckets, fresh)).catch(() => {})
+      }
+    }
   } catch (e) {
     console.warn('waveform peaks failed', e)
     peaks.value = []

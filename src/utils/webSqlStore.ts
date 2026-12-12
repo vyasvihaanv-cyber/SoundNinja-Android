@@ -291,6 +291,16 @@ export class WebSqlEngine {
                 splitTopLevelCsv(notInMatch[2]!).map((tok) => resolveTokenValue(tok, values)),
               )
               table.rows = table.rows.filter((r) => keep.has(r[col]))
+            } else {
+              // WHERE col IN ($1, $2, ...)
+              const inMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)\s+IN\s*\(([^)]+)\)$/i.exec(where)
+              if (inMatch) {
+                const col = inMatch[1]!
+                const drop = new Set(
+                  splitTopLevelCsv(inMatch[2]!).map((tok) => resolveTokenValue(tok, values)),
+                )
+                table.rows = table.rows.filter((r) => !drop.has(r[col]))
+              }
             }
           }
         }

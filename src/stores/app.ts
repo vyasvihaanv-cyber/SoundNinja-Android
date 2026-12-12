@@ -12,14 +12,45 @@ interface ContextMenuState {
   targetIndex: number
 }
 
+const SPLIT_LAYOUT_KEY = 'sn:split-doc-layout:v1'
+
+function loadSplitLayout(): { open: boolean; side: 'left' | 'right'; widthPct: number } {
+  try {
+    if (typeof localStorage === 'undefined') return { open: false, side: 'right', widthPct: 42 }
+    const raw = localStorage.getItem(SPLIT_LAYOUT_KEY)
+    if (!raw) return { open: false, side: 'right', widthPct: 42 }
+    const parsed = JSON.parse(raw)
+    return {
+      open: Boolean(parsed?.open),
+      side: parsed?.side === 'left' ? 'left' : 'right',
+      widthPct: Math.max(24, Math.min(72, Number(parsed?.widthPct) || 42)),
+    }
+  } catch {
+    return { open: false, side: 'right', widthPct: 42 }
+  }
+}
+
+function saveSplitLayout(open: boolean, side: 'left' | 'right', widthPct: number) {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(SPLIT_LAYOUT_KEY, JSON.stringify({ open, side, widthPct }))
+  } catch { /* ignore */ }
+}
+
+const initialSplit = loadSplitLayout()
+
 export const useAppStore = defineStore('app', {
   state: () => ({
-    navbar: ['add', 'project', 'filter', 'settings', 'about'] as string[],
+    navbar: ['add', 'project', 'filter', 'script', 'settings', 'about'] as string[],
     filterPanelOpen: false,
     selectedTagIds: [] as string[],
     currentTab: 'All',
     activeOverlay: null as 'settings' | 'about' | null,
     activeToolModal: null as 'record-editor' | 'theme-creator' | 'playing-list' | null,
+    splitDocOpen: initialSplit.open,
+    splitDocSide: initialSplit.side as 'left' | 'right',
+    splitDocWidthPct: initialSplit.widthPct,
+    padEditorIndex: null as number | null,
     reorderMode: false,
     pendingSettingsTab: null as string | null,
     /** Scroll target inside a settings tab (e.g. 'klipyApi'). */
@@ -274,6 +305,33 @@ export const useAppStore = defineStore('app', {
 
     closeGifPicker() {
       this.gifPickerIndex = null
+    },
+
+    openPadEditor(targetIndex: number) {
+      this.padEditorIndex = targetIndex
+    },
+
+    closePadEditor() {
+      this.padEditorIndex = null
+    },
+
+    setSplitDocOpen(val: boolean) {
+      this.splitDocOpen = !!val
+      saveSplitLayout(this.splitDocOpen, this.splitDocSide, this.splitDocWidthPct)
+    },
+
+    toggleSplitDocOpen() {
+      this.setSplitDocOpen(!this.splitDocOpen)
+    },
+
+    toggleSplitDocSide() {
+      this.splitDocSide = this.splitDocSide === 'right' ? 'left' : 'right'
+      saveSplitLayout(this.splitDocOpen, this.splitDocSide, this.splitDocWidthPct)
+    },
+
+    setSplitDocWidthPct(pct: number) {
+      this.splitDocWidthPct = Math.max(24, Math.min(72, Math.round(pct)))
+      saveSplitLayout(this.splitDocOpen, this.splitDocSide, this.splitDocWidthPct)
     },
   },
 })

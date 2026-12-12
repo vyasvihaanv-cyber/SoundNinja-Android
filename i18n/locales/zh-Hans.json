@@ -480,7 +480,8 @@
     "showInFolderFailed": "无法在文件管理器中打开此文件",
     "replaceAudioFailed": "无法替换音频文件",
     "volume": "音量",
-    "loop": "循环"
+    "loop": "循环",
+    "padAudioFx": "音频、音效与触发器…"
   },
   "gifPicker": {
     "title": "背景图片",
@@ -552,7 +553,8 @@
     "selectProject": "选择项目",
     "settings": "设置",
     "about": "关于",
-    "multiSelect": "多选"
+    "multiSelect": "多选",
+    "splitDoc": "分屏剧本 / PDF"
   },
   "filter": {
     "title": "筛选",
@@ -674,5 +676,65 @@
     "foldersUnsupported": "Android 存储 URI 暂不支持文件夹选择，请选择音频文件或导入 .zip 音效板。",
     "micPermissionDenied": "录制音频需要麦克风权限。",
     "hotkeysDesktopOnly": "快捷键仅在连接实体键盘时生效。"
+  },
+  "board": {
+    "loadMorePads": "加载其余 {remaining} 个按钮"
+  },
+  "padEditor": {
+    "title": "按钮设置 — {name}",
+    "tabAudio": "音频与音效",
+    "tabPool": "随机 / 顺序池",
+    "tabTriggers": "MIDI 与手柄",
+    "channel": "音频层级",
+    "cueStart": "起始点 (秒)",
+    "cueEnd": "结束点 (秒)",
+    "fadeIn": "淡入 (秒)",
+    "fadeOut": "淡出 (秒)",
+    "speed": "速度 / 音高",
+    "fxPreset": "实时音效",
+    "fxNone": "无",
+    "fxRadio": "对讲机 / 收音机",
+    "fxReverb": "大厅混响",
+    "fxEcho": "磁带回声",
+    "fxBass": "低音增强",
+    "duckingEnable": "播放 SFX 时自动压低正在播放的 BGM 音量",
+    "duckLevel": "BGM 闪避音量",
+    "poolHint": "添加更多音频片段，将此按钮变为随机或顺序轮播按钮。",
+    "poolMode": "播放模式",
+    "poolRandom": "随机（不连续重复）",
+    "poolSequential": "顺序轮播",
+    "poolPickExisting": "从面板选择其他音频…",
+    "poolAdd": "添加片段",
+    "poolPrimary": "主音频",
+    "triggersHint": "通过 MIDI 控制器或游戏手柄实时触发此音频按钮。",
+    "midiBinding": "MIDI 音符 / CC",
+    "gamepadBinding": "手柄按键",
+    "unbound": "未绑定",
+    "learnMidi": "学习 MIDI",
+    "learnGamepad": "学习按键",
+    "listening": "请按键…",
+    "clear": "清除",
+    "noDevices": "未检测到设备"
+  },
+  "splitDoc": {
+    "title": "剧本 / 文档",
+    "openFile": "打开文件",
+    "sample": "示例",
+    "loadSample": "加载示例剧本",
+    "newScript": "新建剧本",
+    "edit": "编辑",
+    "preview": "阅读",
+    "editToggle": "切换编辑/阅读模式",
+    "fontSmaller": "缩小字体",
+    "fontLarger": "放大字体",
+    "swapSide": "切换左右分屏",
+    "close": "关闭分屏",
+    "resizeHandle": "拖动调整分屏宽度",
+    "searchPlaceholder": "搜索剧本内容…",
+    "insertCue": "+ 插入 SFX 提示…",
+    "emptyTitle": "分屏剧本与 PDF 阅读器",
+    "emptyHint": "在音效板旁打开或拖入 PDF、戏剧剧本（.txt、.fountain、.md、.docx）或图片。使用 [SFX: 按钮名] 标签即可在剧本中直接点击触发音效。",
+    "editorPlaceholder": "在此粘贴或编写剧本，加入 [SFX: Airhorn Blast] 即可生成可点击的现场音效提示…",
+    "triggerCueHint": "触发音效按钮：{name}"
   }
 }

@@ -480,7 +480,8 @@
     "showInFolderFailed": "No se pudo abrir este archivo en el explorador",
     "replaceAudioFailed": "No se pudo reemplazar el archivo de audio",
     "volume": "Volumen",
-    "loop": "Bucle"
+    "loop": "Bucle",
+    "padAudioFx": "Audio, FX y disparadores…"
   },
   "gifPicker": {
     "title": "Imagen de fondo",
@@ -552,7 +553,8 @@
     "selectProject": "Seleccionar proyecto",
     "settings": "Ajustes",
     "about": "Acerca de",
-    "multiSelect": "Selección múltiple"
+    "multiSelect": "Selección múltiple",
+    "splitDoc": "Pantalla dividida: guion / PDF"
   },
   "filter": {
     "title": "Filtro",
@@ -674,5 +676,65 @@
     "foldersUnsupported": "La selección de carpetas no está disponible con URIs de Android. Selecciona archivos de audio o importa un soundboard .zip.",
     "micPermissionDenied": "Se requiere permiso de micrófono para grabar audio.",
     "hotkeysDesktopOnly": "Los atajos de teclado se aplican cuando hay un teclado físico conectado."
+  },
+  "board": {
+    "loadMorePads": "Cargar {remaining} pads más"
+  },
+  "padEditor": {
+    "title": "Ajustes del pad — {name}",
+    "tabAudio": "Audio y FX",
+    "tabPool": "Lista aleatoria",
+    "tabTriggers": "MIDI y mando",
+    "channel": "Capa de audio",
+    "cueStart": "Inicio cue (s)",
+    "cueEnd": "Fin cue (s)",
+    "fadeIn": "Entrada (s)",
+    "fadeOut": "Salida (s)",
+    "speed": "Velocidad / Tono",
+    "fxPreset": "Efecto FX",
+    "fxNone": "Ninguno",
+    "fxRadio": "Radio / Intercom",
+    "fxReverb": "Reverb de sala",
+    "fxEcho": "Eco de cinta",
+    "fxBass": "Refuerzo graves",
+    "duckingEnable": "Atenuar BGM automáticamente cuando suene un SFX",
+    "duckLevel": "Volumen BGM atenuado",
+    "poolHint": "Añade más clips para convertir este pad en un reproductor aleatorio o secuencial.",
+    "poolMode": "Orden de reproducción",
+    "poolRandom": "Aleatorio (sin repetir)",
+    "poolSequential": "Secuencial",
+    "poolPickExisting": "Elegir otro sonido del tablero…",
+    "poolAdd": "Añadir clip",
+    "poolPrimary": "Principal",
+    "triggersHint": "Dispara este pad en vivo con un controlador MIDI o un mando.",
+    "midiBinding": "Nota MIDI / CC",
+    "gamepadBinding": "Botón de mando",
+    "unbound": "Sin asignar",
+    "learnMidi": "Aprender MIDI",
+    "learnGamepad": "Aprender botón",
+    "listening": "Pulsa ahora…",
+    "clear": "Limpiar",
+    "noDevices": "Ninguno detectado"
+  },
+  "splitDoc": {
+    "title": "Guion / Documento",
+    "openFile": "Abrir archivo",
+    "sample": "Ejemplo",
+    "loadSample": "Cargar guion de ejemplo",
+    "newScript": "Nuevo guion",
+    "edit": "Editar",
+    "preview": "Leer",
+    "editToggle": "Alternar edición / lectura",
+    "fontSmaller": "Reducir fuente",
+    "fontLarger": "Aumentar fuente",
+    "swapSide": "Cambiar de lado",
+    "close": "Cerrar vista dividida",
+    "resizeHandle": "Redimensionar pantalla dividida",
+    "searchPlaceholder": "Buscar en el guion…",
+    "insertCue": "+ Insertar cue SFX…",
+    "emptyTitle": "Visor de guion y PDF en pantalla dividida",
+    "emptyHint": "Abre o arrastra un PDF, guion teatral (.txt, .fountain, .md, .docx) o imagen junto al tablero. Usa etiquetas [SFX: Nombre] para lanzar sonidos desde el texto.",
+    "editorPlaceholder": "Pega o escribe tu guion aquí. Añade [SFX: Airhorn Blast] para crear cues clicables…",
+    "triggerCueHint": "Reproducir pad: {name}"
   }
 }

@@ -138,6 +138,7 @@ const tipSide = computed(() => (appSettings.navbarSide === 'right' ? 'left' : 'r
 
 function navIconClass(icon) {
   if (icon === 'filter') return ['icon', 'filter-toggle', { active: appStore.filterPanelOpen }]
+  if (icon === 'script') return ['icon', 'script-toggle', { active: appStore.splitDocOpen }]
   return undefined
 }
 
@@ -147,6 +148,7 @@ function tipLabel(icon) {
     upload: 'navbar.import',
     project: 'navbar.selectProject',
     filter: 'navbar.filter',
+    script: 'navbar.splitDoc',
     settings: 'navbar.settings',
     about: 'navbar.about',
     folder: 'navbar.importFolders',
@@ -217,6 +219,8 @@ function IconClicked(icon) {
     appStore.setSelectProjectActive(true)
   } else if (icon === 'filter') {
     appStore.toggleFilterPanel()
+  } else if (icon === 'script') {
+    appStore.toggleSplitDocOpen()
   } else if (icon === 'folder') {
     pickFoldersAndPresent()
   } else if (icon === 'settings') {

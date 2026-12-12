@@ -480,7 +480,8 @@
     "showInFolderFailed": "ファイルブラウザーで開けませんでした",
     "replaceAudioFailed": "音声ファイルを差し替えできませんでした",
     "volume": "音量",
-    "loop": "ループ"
+    "loop": "ループ",
+    "padAudioFx": "オーディオ・FX・トリガー…"
   },
   "gifPicker": {
     "title": "背景画像",
@@ -552,7 +553,8 @@
     "selectProject": "プロジェクトを選択",
     "settings": "設定",
     "about": "情報",
-    "multiSelect": "複数選択"
+    "multiSelect": "複数選択",
+    "splitDoc": "画面分割：台本 / PDF"
   },
   "filter": {
     "title": "フィルター",
@@ -674,5 +676,65 @@
     "foldersUnsupported": "Android のストレージ URI ではフォルダー選択を利用できません。音声ファイルを選択するか .zip サウンドボードをインポートしてください。",
     "micPermissionDenied": "音声を録音するにはマイクの権限が必要です。",
     "hotkeysDesktopOnly": "キーボードショートカットは外付けキーボード接続時に有効です。"
+  },
+  "board": {
+    "loadMorePads": "残り {remaining} パッドを表示"
+  },
+  "padEditor": {
+    "title": "パッド設定 — {name}",
+    "tabAudio": "オーディオ & FX",
+    "tabPool": "ランダム / 順再生",
+    "tabTriggers": "MIDI & ゲームパッド",
+    "channel": "オーディオレイヤー",
+    "cueStart": "開始位置 (秒)",
+    "cueEnd": "終了位置 (秒)",
+    "fadeIn": "フェードイン (秒)",
+    "fadeOut": "フェードアウト (秒)",
+    "speed": "再生速度 / ピッチ",
+    "fxPreset": "FXプリセット",
+    "fxNone": "なし",
+    "fxRadio": "ラジオ / インカム",
+    "fxReverb": "ホールリバーブ",
+    "fxEcho": "テープエコー",
+    "fxBass": "ベースブースト",
+    "duckingEnable": "SFX再生中にBGMパッドの音量を自動で下げる",
+    "duckLevel": "BGMダッキング音量",
+    "poolHint": "複数のクリップを追加してランダム再生または順番再生パッドにします。",
+    "poolMode": "再生順",
+    "poolRandom": "ランダム（連続重複なし）",
+    "poolSequential": "順番に再生",
+    "poolPickExisting": "ボードの別サウンドを選択…",
+    "poolAdd": "追加",
+    "poolPrimary": "メイン",
+    "triggersHint": "MIDIコントローラーやゲームパッドからライブトリガーできます。",
+    "midiBinding": "MIDIノート / CC",
+    "gamepadBinding": "ゲームパッドボタン",
+    "unbound": "未設定",
+    "learnMidi": "MIDI学習",
+    "learnGamepad": "ボタン学習",
+    "listening": "入力待機中…",
+    "clear": "クリア",
+    "noDevices": "未検出"
+  },
+  "splitDoc": {
+    "title": "台本 / ドキュメント",
+    "openFile": "ファイルを開く",
+    "sample": "サンプル",
+    "loadSample": "サンプル台本を読み込む",
+    "newScript": "新規台本",
+    "edit": "編集",
+    "preview": "閲覧",
+    "editToggle": "編集・閲覧モード切替",
+    "fontSmaller": "文字を小さく",
+    "fontLarger": "文字を大きく",
+    "swapSide": "左右を入れ替え",
+    "close": "分割表示を閉じる",
+    "resizeHandle": "分割幅を調整",
+    "searchPlaceholder": "台本内を検索…",
+    "insertCue": "+ SFXキューを挿入…",
+    "emptyTitle": "画面分割 台本・PDFビューア",
+    "emptyHint": "PDF・台本（.txt, .fountain, .md, .docx）・画像をサウンドボードの横に開けます。[SFX: パッド名] で台本から直接効果音を鳴らせます。",
+    "editorPlaceholder": "台本を貼り付けるか入力してください。[SFX: Airhorn Blast] でクリック再生キューを作れます…",
+    "triggerCueHint": "サウンドを再生: {name}"
   }
 }

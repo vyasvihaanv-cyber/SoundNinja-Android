@@ -323,6 +323,17 @@
           </span>
           <span class="context-menu__label">{{ $t('contextMenu.gifBg') }}</span>
         </li>
+        <li
+          v-if="appStore.contextMenu.type === 'sound'"
+          class="context-menu__item"
+          role="menuitem"
+          @click="openPadEditor"
+        >
+          <span class="context-menu__icon">
+            <Icons icon="fx" custom-class="context-menu__icon-svg" />
+          </span>
+          <span class="context-menu__label">{{ $t('contextMenu.padAudioFx') }}</span>
+        </li>
       </ul>
     </div>
     <div
@@ -947,6 +958,14 @@ function resetPanels() {
 function close() {
   appStore.closeContextMenu()
   resetPanels()
+}
+
+function openPadEditor() {
+  const { targetIndex } = appStore.contextMenu
+  close()
+  if (targetIndex != null && targetIndex >= 0) {
+    appStore.openPadEditor(targetIndex)
+  }
 }
 
 function currentSound() {

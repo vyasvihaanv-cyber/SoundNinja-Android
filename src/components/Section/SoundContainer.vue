@@ -37,7 +37,7 @@
                 ref="orphansRef"
             >
                 <SoundButton
-                    v-for="sound in orphanSounds"
+                    v-for="sound in visibleOrphanSounds"
                     :key="'s:' + sound.path"
                     :class="{ 'sound-drag-away': dragAwayPaths.has(sound.path) }"
                     :sound="sound"
@@ -58,6 +58,15 @@
                     @play="(e) => onSoundClick(sound, e)"
                     @contextmenu="(e) => { e.stopPropagation?.(); openSoundMenu(e, sound) }"
                 />
+                <div
+                    v-if="hasMoreOrphans"
+                    ref="loadMoreSentinelRef"
+                    class="board-window-more"
+                >
+                    <button type="button" class="ui-btn ui-btn--ghost" @click="expandOrphanWindow">
+                        {{ $t('board.loadMorePads', { remaining: orphanSounds.length - visibleOrphanSounds.length }) }}
+                    </button>
+                </div>
             </div>
 
             <!-- Group cards -->
@@ -170,6 +179,8 @@ import { normalizeTabTransition } from '~/utils/db'
 import { ensureGifUrls, peekGifUrls, revokeGifUrls } from '~/utils/gifCache'
 import { isMobile } from '~/utils/platform'
 import { createLongPressHandlers } from '~/utils/longPress'
+import { DuckingController, computePlaybackWindow, pickPoolTrack } from '~/utils/padAudioFeatures'
+import { controllerTriggers } from '~/utils/controllerTriggers'
 
 const appStore = useAppStore()
 const jsonStore = useJsonHandelingStore()
@@ -352,6 +363,78 @@ const displaySections = computed(() => {
 
 const orphanSounds = computed(() => displaySections.value.find((s) => s.kind === 'orphans')?.sounds ?? [])
 const groupSections = computed(() => displaySections.value.filter((s) => s.kind === 'group'))
+
+// Progressive windowing keeps huge tabs (500+ pads) fast to mount and scroll.
+const VIRTUAL_BATCH = 120
+const orphanRenderLimit = ref(VIRTUAL_BATCH)
+const loadMoreSentinelRef = ref(null)
+let loadMoreObserver = null
+
+const visibleOrphanSounds = computed(() => {
+  const list = orphanSounds.value
+  if (list.length <= orphanRenderLimit.value) return list
+  return list.slice(0, orphanRenderLimit.value)
+})
+
+const hasMoreOrphans = computed(() => orphanSounds.value.length > visibleOrphanSounds.value.length)
+
+function expandOrphanWindow() {
+  orphanRenderLimit.value += VIRTUAL_BATCH
+}
+
+function setupLoadMoreObserver() {
+  loadMoreObserver?.disconnect()
+  loadMoreObserver = null
+  const el = loadMoreSentinelRef.value
+  if (!el || typeof IntersectionObserver === 'undefined') return
+  loadMoreObserver = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        expandOrphanWindow()
+      }
+    },
+    { root: scrollRef.value, rootMargin: '240px 0px' },
+  )
+  loadMoreObserver.observe(el)
+}
+
+watch(loadMoreSentinelRef, () => {
+  setupLoadMoreObserver()
+})
+
+const poolLastIndex = new Map()
+const activePlayPathBySound = new Map()
+const soundPathByActivePlayPath = new Map()
+
+const duckingController = new DuckingController(
+  {
+    enabled: false,
+    duckLevel: 0.25,
+    attackMs: 80,
+    releaseMs: 450,
+  },
+  (soundPath, volume) => {
+    invoke('set_sound_volume', { soundPath, volume }).catch(() => {})
+  },
+)
+
+watch(
+  () => [
+    Settings.value?.duckingEnabled,
+    Settings.value?.duckLevel,
+    Settings.value?.duckAttackMs,
+    Settings.value?.duckReleaseMs,
+  ],
+  ([enabled, duckLevel, attackMs, releaseMs]) => {
+    duckingController.updateConfig({
+      enabled: enabled === true,
+      duckLevel: typeof duckLevel === 'number' ? duckLevel : 0.25,
+      attackMs: typeof attackMs === 'number' ? attackMs : 80,
+      releaseMs: typeof releaseMs === 'number' ? releaseMs : 450,
+    })
+  },
+  { immediate: true },
+)
 
 const staggerIndexByKey = computed(() => {
   const map = {}
@@ -835,6 +918,7 @@ watch(
 )
 
 watch(currentTab, () => {
+  orphanRenderLimit.value = VIRTUAL_BATCH
   destroySortables()
   gifObserver?.disconnect()
   gifObserver = null
@@ -842,6 +926,7 @@ watch(currentTab, () => {
   nextTick(() => {
     setupSortables()
     setupGifObserver()
+    setupLoadMoreObserver()
     loadVisibleGifs()
     warmTabSounds()
   })
@@ -1019,6 +1104,7 @@ function syncProgressPauseState(list) {
 
 let unlistenFinished = null
 let unlistenPlaying = null
+let unlistenController = null
 
 function syncWindowFocus() {
   windowFocused.value = !document.hidden && document.hasFocus()
@@ -1026,12 +1112,19 @@ function syncWindowFocus() {
 
 onMounted(async () => {
   setupGifObserver()
+  setupLoadMoreObserver()
   document.addEventListener('visibilitychange', syncWindowFocus)
   window.addEventListener('focus', syncWindowFocus)
   window.addEventListener('blur', syncWindowFocus)
   unlistenFinished = await listen('sound_finished', (event) => {
     const path = event.payload
-    const idx = jsonStore.configFile.files.findIndex((f) => f.path === path)
+    duckingController.registerStop(String(path || ''))
+    const mappedOwnerPath = soundPathByActivePlayPath.get(path) || path
+    soundPathByActivePlayPath.delete(path)
+    if (activePlayPathBySound.get(mappedOwnerPath) === path) {
+      activePlayPathBySound.delete(mappedOwnerPath)
+    }
+    const idx = jsonStore.configFile.files.findIndex((f) => f.path === mappedOwnerPath)
     if (idx !== -1) {
       const fileIndex = jsonStore.configFile.files[idx].index
       stopProgress(fileIndex)
@@ -1044,7 +1137,14 @@ onMounted(async () => {
   unlistenPlaying = await listen('playing_changed', (event) => {
     syncProgressPauseState(event.payload ?? [])
   })
+  unlistenController = controllerTriggers.onTrigger((binding) => {
+    const match = (jsonStore.configFile.files ?? []).find(
+      (f) => f.midiBinding === binding || f.gamepadBinding === binding,
+    )
+    if (match) setActiveSound(match)
+  })
   window.addEventListener('sn:play-sound-id', onPlaySoundId)
+  window.addEventListener('sn:play-sound-name', onPlaySoundByName)
   window.addEventListener('sn:stop-sound-id', onStopSoundId)
   window.addEventListener('sn:stop-all', onHotkeyStopAll)
   document.addEventListener('pointerup', onOutsidePointerUp)
@@ -1052,13 +1152,18 @@ onMounted(async () => {
 
 onUnmounted(() => {
   stopAllProgress()
+  duckingController.clear()
+  loadMoreObserver?.disconnect()
+  loadMoreObserver = null
   document.removeEventListener('visibilitychange', syncWindowFocus)
   document.removeEventListener('pointerup', onOutsidePointerUp)
   window.removeEventListener('focus', syncWindowFocus)
   window.removeEventListener('blur', syncWindowFocus)
   if (unlistenFinished) unlistenFinished()
   if (unlistenPlaying) unlistenPlaying()
+  if (unlistenController) unlistenController()
   window.removeEventListener('sn:play-sound-id', onPlaySoundId)
+  window.removeEventListener('sn:play-sound-name', onPlaySoundByName)
   window.removeEventListener('sn:stop-sound-id', onStopSoundId)
   window.removeEventListener('sn:stop-all', onHotkeyStopAll)
 })
@@ -1076,6 +1181,15 @@ function playSoundById(soundId) {
 function onPlaySoundId(e) {
   const id = e?.detail
   if (typeof id === 'string' && id) playSoundById(id)
+}
+
+function onPlaySoundByName(e) {
+  const raw = String(e?.detail || '').trim().toLowerCase()
+  if (!raw) return
+  const files = jsonStore.configFile.files ?? []
+  const exact = files.find((f) => f.name.trim().toLowerCase() === raw || f.id.toLowerCase() === raw)
+  const partial = exact || files.find((f) => f.name.trim().toLowerCase().includes(raw))
+  if (partial) setActiveSound(partial)
 }
 
 function stopSoundById(soundId) {
@@ -1299,44 +1413,74 @@ async function setActiveSound(sound) {
   const fileArrayIndex = jsonStore.configFile.files.indexOf(sound)
   const overlapSounds = Settings.value.overlapSounds ?? false
   const stopOnRetrigger = Settings.value.stopOnRetrigger ?? true
+  const channel = sound.channel === 'bgm' ? 'bgm' : 'sfx'
 
   if (!sound.active) {
     if (!overlapSounds) {
       jsonStore.ReturnStatusAll()
       stopAllProgress()
+      duckingController.clear()
+      activePlayPathBySound.clear()
+      soundPathByActivePlayPath.clear()
     }
     jsonStore.setActiveSound({ soundindex: fileArrayIndex, status: true })
 
+    // Resolve randomizer / playlist pool clip if configured.
+    const picked = pickPoolTrack(sound, poolLastIndex.get(sound.path))
+    poolLastIndex.set(sound.path, picked.nextIndex)
+    const playPath = picked.path
+    activePlayPathBySound.set(sound.path, playPath)
+    soundPathByActivePlayPath.set(playPath, sound.path)
+
+    const initialVolume = duckingController.registerPlay(playPath, channel, sound.volume ?? 1)
+
     loadingPaths.add(sound.path)
     invoke('play_sound', {
-      soundPath: sound.path,
+      soundPath: playPath,
       deviceName: appSettings.outputSource,
       hostName: appSettings.outputHost || null,
       active: false,
       overlap: overlapSounds,
-      volume: sound.volume ?? 1,
+      volume: initialVolume,
       looping: sound.looping ?? false,
+      cueStartSecs: sound.cueStartSecs ?? null,
+      cueEndSecs: sound.cueEndSecs ?? null,
+      fadeInSecs: sound.fadeInSecs ?? null,
+      fadeOutSecs: sound.fadeOutSecs ?? null,
+      playbackRate: sound.playbackRate ?? null,
+      fxPreset: sound.fxPreset ?? null,
     })
       .then((duration) => {
         if (!sound.active) return
         const meta = Number(sound.durationSecs)
         const fromPlay = typeof duration === 'number' && duration > 0 ? duration : 0
-        const dur = Math.max(fromPlay, Number.isFinite(meta) && meta > 0 ? meta : 0)
+        const win = computePlaybackWindow({
+          durationSecs: Math.max(fromPlay, Number.isFinite(meta) && meta > 0 ? meta : 0),
+          cueStartSecs: sound.cueStartSecs,
+          cueEndSecs: sound.cueEndSecs,
+          playbackRate: sound.playbackRate,
+        })
+        const dur = fromPlay > 0 ? fromPlay : win.effectiveDurationSecs
         if (dur > 0) startProgress(sound.index, dur)
       })
       .catch((e) => {
         console.error('Sound playback error', e)
+        duckingController.registerStop(playPath)
         stopProgress(sound.index)
         jsonStore.setActiveSound({ soundindex: fileArrayIndex, status: false })
       })
       .finally(() => loadingPaths.delete(sound.path))
   } else {
     if (!stopOnRetrigger) return
+    const playPath = activePlayPathBySound.get(sound.path) || sound.path
+    activePlayPathBySound.delete(sound.path)
+    soundPathByActivePlayPath.delete(playPath)
+    duckingController.registerStop(playPath)
     stopProgress(sound.index)
     loadingPaths.delete(sound.path)
     jsonStore.setActiveSound({ soundindex: fileArrayIndex, status: false })
     invoke('play_sound', {
-      soundPath: sound.path,
+      soundPath: playPath,
       deviceName: appSettings.outputSource,
       hostName: appSettings.outputHost || null,
       active: true,

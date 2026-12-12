@@ -480,7 +480,8 @@
     "showInFolderFailed": "Could not open this file in the file browser",
     "replaceAudioFailed": "Could not replace the audio file",
     "volume": "Volume",
-    "loop": "Loop"
+    "loop": "Loop",
+    "padAudioFx": "Audio, FX & Triggers…"
   },
   "gifPicker": {
     "title": "Background image",
@@ -552,7 +553,8 @@
     "selectProject": "Select Project",
     "settings": "Settings",
     "about": "About",
-    "multiSelect": "Multi-select"
+    "multiSelect": "Multi-select",
+    "splitDoc": "Split-screen script / PDF"
   },
   "filter": {
     "title": "Filter",
@@ -674,5 +676,65 @@
     "foldersUnsupported": "Folder picking is not available via Android storage URIs. Please pick audio files or import a .zip soundboard.",
     "micPermissionDenied": "Microphone permission is required to record audio.",
     "hotkeysDesktopOnly": "Keyboard shortcuts apply when a hardware keyboard is connected."
+  },
+  "board": {
+    "loadMorePads": "Load {remaining} more pads"
+  },
+  "padEditor": {
+    "title": "Pad Settings — {name}",
+    "tabAudio": "Audio & FX",
+    "tabPool": "Randomizer Pool",
+    "tabTriggers": "MIDI & Gamepad",
+    "channel": "Audio Layer",
+    "cueStart": "Cue Start (s)",
+    "cueEnd": "Cue End (s)",
+    "fadeIn": "Fade In (s)",
+    "fadeOut": "Fade Out (s)",
+    "speed": "Speed / Pitch",
+    "fxPreset": "FX Preset",
+    "fxNone": "None",
+    "fxRadio": "Radio / Intercom",
+    "fxReverb": "Hall Reverb",
+    "fxEcho": "Tape Echo",
+    "fxBass": "Bass Boost",
+    "duckingEnable": "Auto-duck active BGM pads when SFX plays",
+    "duckLevel": "BGM Duck Volume",
+    "poolHint": "Add extra audio clips to turn this pad into a randomizer or sequential playlist.",
+    "poolMode": "Playback Order",
+    "poolRandom": "Random (no repeat)",
+    "poolSequential": "Sequential",
+    "poolPickExisting": "Pick another sound from board…",
+    "poolAdd": "Add Clip",
+    "poolPrimary": "Primary",
+    "triggersHint": "Trigger this pad live from a MIDI controller or USB/Bluetooth gamepad.",
+    "midiBinding": "MIDI Note / CC",
+    "gamepadBinding": "Gamepad Button",
+    "unbound": "Not assigned",
+    "learnMidi": "Learn MIDI",
+    "learnGamepad": "Learn Button",
+    "listening": "Press now…",
+    "clear": "Clear",
+    "noDevices": "None detected"
+  },
+  "splitDoc": {
+    "title": "Script / Document",
+    "openFile": "Open File",
+    "sample": "Sample",
+    "loadSample": "Load Sample Drama Script",
+    "newScript": "New Script",
+    "edit": "Edit",
+    "preview": "Read",
+    "editToggle": "Toggle edit / read mode",
+    "fontSmaller": "Decrease font size",
+    "fontLarger": "Increase font size",
+    "swapSide": "Swap split side",
+    "close": "Close split view",
+    "resizeHandle": "Resize split screen",
+    "searchPlaceholder": "Search script…",
+    "insertCue": "+ Insert SFX cue…",
+    "emptyTitle": "Split-Screen Script & PDF Viewer",
+    "emptyHint": "Drop or open a PDF, drama script (.txt, .fountain, .md, .docx), or image cue sheet beside your soundboard. Use [SFX: Pad Name] tags to fire pads straight from the script.",
+    "editorPlaceholder": "Paste or write your script here. Add [SFX: Airhorn Blast] tags to create clickable live sound cues…",
+    "triggerCueHint": "Trigger sound pad: {name}"
   }
 }

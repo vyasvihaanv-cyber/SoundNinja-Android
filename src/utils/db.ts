@@ -1,6 +1,7 @@
 import Database from '@tauri-apps/plugin-sql'
 import { normalizeThemeId } from '~/utils/themePresets'
 import { resolveThemeTokens } from '~/utils/themeTokens'
+import { buildSettingsRows, computeConfigDiff } from '~/utils/dbDiff'
 
 // ── Types (mirrors the shape the components already consume) ───────────────────
 export const MAX_GIF_BYTES = 8 * 1024 * 1024
@@ -18,6 +19,10 @@ const SORT_MODES: SortMode[] = ['user', 'name', 'added', 'duration', 'size']
 export function normalizeSortMode(value: unknown): SortMode {
   return SORT_MODES.includes(value as SortMode) ? (value as SortMode) : 'user'
 }
+
+export type SoundChannel = 'sfx' | 'bgm'
+export type FxPreset = 'none' | 'radio' | 'reverb' | 'echo' | 'bassboost'
+export type PoolMode = 'random' | 'sequential'
 
 export interface SoundFile {
   name: string
@@ -44,6 +49,28 @@ export interface SoundFile {
   fileSize?: number
   /** Play this sound looping when triggered. Default false. */
   looping?: boolean
+  /** Audio layer for ducking: 'sfx' ducks 'bgm' tracks when ducking is enabled. */
+  channel?: SoundChannel
+  /** Non-destructive cue start offset in seconds. */
+  cueStartSecs?: number
+  /** Non-destructive cue end offset in seconds (optional). */
+  cueEndSecs?: number
+  /** Non-destructive fade-in duration in seconds. */
+  fadeInSecs?: number
+  /** Non-destructive fade-out duration in seconds. */
+  fadeOutSecs?: number
+  /** Playback speed / pitch multiplier (0.5 - 2.0, default 1.0). */
+  playbackRate?: number
+  /** Real-time DSP FX preset ('none' | 'radio' | 'reverb' | 'echo' | 'bassboost'). */
+  fxPreset?: FxPreset
+  /** Extra audio paths in a randomizer / playlist pool for this pad. */
+  poolPaths?: string[]
+  /** Selection mode when poolPaths is non-empty. */
+  poolMode?: PoolMode
+  /** MIDI binding string (e.g. 'midi:ch1:note60'). */
+  midiBinding?: string
+  /** Gamepad binding string (e.g. 'gp:btn0'). */
+  gamepadBinding?: string
 }
 
 export interface GifBlobRow {
@@ -157,6 +184,14 @@ export interface Settings {
   sortMode?: SortMode
   /** Active tag filter ids (OR). Empty = no tag filter. */
   selectedTagIds?: string[]
+  /** Auto-duck active BGM pads when an SFX pad plays. */
+  duckingEnabled?: boolean
+  /** Relative BGM volume level while ducked (0.05 - 0.9, default 0.25). */
+  duckLevel?: number
+  /** Fade-down time in ms when SFX starts. */
+  duckAttackMs?: number
+  /** Swell-back time in ms after SFX stops. */
+  duckReleaseMs?: number
 }
 
 export interface ProjectConfig {
@@ -206,6 +241,10 @@ export function defaultSettings(): Settings {
     soundHotkeys: [],
     sortMode: 'user',
     selectedTagIds: [],
+    duckingEnabled: false,
+    duckLevel: 0.25,
+    duckAttackMs: 80,
+    duckReleaseMs: 450,
   }
 }
 
@@ -388,10 +427,10 @@ export async function withProjectDb<T>(
   })
 }
 
-const PROJECT_SCHEMA_VERSION = 1
+const PROJECT_SCHEMA_VERSION = 2
 
 async function initSchema(d: Database): Promise<void> {
-  // Fast path: existing up-to-date project DB skips all 22 DDL/ALTER round-trips.
+  // Fast path: existing up-to-date project DB skips all DDL/ALTER round-trips.
   try {
     const ver = await d.select<{ user_version: number }[]>('PRAGMA user_version')
     if (Number(ver?.[0]?.user_version ?? 0) >= PROJECT_SCHEMA_VERSION) return
@@ -421,7 +460,18 @@ async function initSchema(d: Database): Promise<void> {
     added_at INTEGER,
     file_size INTEGER,
     duration_secs REAL,
-    looping INTEGER
+    looping INTEGER,
+    channel TEXT,
+    cue_start REAL,
+    cue_end REAL,
+    fade_in REAL,
+    fade_out REAL,
+    playback_rate REAL,
+    fx_preset TEXT,
+    pool_paths TEXT,
+    pool_mode TEXT,
+    midi_binding TEXT,
+    gamepad_binding TEXT
   )`)
   await d.execute(`CREATE TABLE IF NOT EXISTS sound_tabs (
     sound_path TEXT,
@@ -455,9 +505,15 @@ async function initSchema(d: Database): Promise<void> {
     sound_path TEXT,
     tag_id TEXT
   )`)
+  // Cached waveform peaks keyed by `${path}::${buckets}` — never wiped by saveConfig.
+  await d.execute(`CREATE TABLE IF NOT EXISTS waveform_peaks (
+    cache_key TEXT PRIMARY KEY,
+    path TEXT,
+    buckets INTEGER,
+    peaks TEXT
+  )`)
 
-  // Probe existing columns in parallel so we only ALTER columns that are actually missing
-  // (avoids 14 throwing ALTER TABLE IPC calls on upgraded DBs).
+  // Probe existing columns in parallel so we only ALTER columns that are actually missing.
   const [soundCols, sepCols, tabCols] = await Promise.all([
     tableColumns(d, 'sounds'),
     tableColumns(d, 'separators'),
@@ -472,6 +528,17 @@ async function initSchema(d: Database): Promise<void> {
     ['sounds', 'file_size', 'INTEGER', soundCols],
     ['sounds', 'duration_secs', 'REAL', soundCols],
     ['sounds', 'looping', 'INTEGER', soundCols],
+    ['sounds', 'channel', 'TEXT', soundCols],
+    ['sounds', 'cue_start', 'REAL', soundCols],
+    ['sounds', 'cue_end', 'REAL', soundCols],
+    ['sounds', 'fade_in', 'REAL', soundCols],
+    ['sounds', 'fade_out', 'REAL', soundCols],
+    ['sounds', 'playback_rate', 'REAL', soundCols],
+    ['sounds', 'fx_preset', 'TEXT', soundCols],
+    ['sounds', 'pool_paths', 'TEXT', soundCols],
+    ['sounds', 'pool_mode', 'TEXT', soundCols],
+    ['sounds', 'midi_binding', 'TEXT', soundCols],
+    ['sounds', 'gamepad_binding', 'TEXT', soundCols],
     ['separators', 'name', 'TEXT', sepCols],
     ['separators', 'border_color', 'TEXT', sepCols],
     ['separators', 'name_color', 'TEXT', sepCols],
@@ -527,31 +594,36 @@ async function loadSoundRows(d: Database): Promise<{
   file_size?: number | null
   duration_secs?: number | null
   looping?: number | null
+  channel?: string | null
+  cue_start?: number | null
+  cue_end?: number | null
+  fade_in?: number | null
+  fade_out?: number | null
+  playback_rate?: number | null
+  fx_preset?: string | null
+  pool_paths?: string | null
+  pool_mode?: string | null
+  midi_binding?: string | null
+  gamepad_binding?: string | null
 }[]> {
   // Fast path: initSchema guarantees all columns on current schema projects.
   try {
     return await d.select(
-      'SELECT path, sound_id, name, volume, color, global_index, active, gif_id, gif_pos_x, gif_pos_y, added_at, file_size, duration_secs, looping FROM sounds ORDER BY global_index ASC',
+      'SELECT path, sound_id, name, volume, color, global_index, active, gif_id, gif_pos_x, gif_pos_y, added_at, file_size, duration_secs, looping, channel, cue_start, cue_end, fade_in, fade_out, playback_rate, fx_preset, pool_paths, pool_mode, midi_binding, gamepad_binding FROM sounds ORDER BY global_index ASC',
     )
   } catch {
     /* fallback to dynamic column projection for unmigrated DBs */
   }
   const cols = await tableColumns(d, 'sounds')
+  const colOrNull = (name: string) => (cols.has(name) ? name : 'NULL')
   const idSql = cols.has('sound_id')
     ? 'sound_id'
     : cols.has('id')
       ? 'id'
       : 'NULL'
-  const gifId = cols.has('gif_id') ? 'gif_id' : 'NULL'
-  const gifX = cols.has('gif_pos_x') ? 'gif_pos_x' : 'NULL'
-  const gifY = cols.has('gif_pos_y') ? 'gif_pos_y' : 'NULL'
-  const addedAt = cols.has('added_at') ? 'added_at' : 'NULL'
-  const fileSize = cols.has('file_size') ? 'file_size' : 'NULL'
-  const duration = cols.has('duration_secs') ? 'duration_secs' : 'NULL'
-  const looping = cols.has('looping') ? 'looping' : 'NULL'
   try {
     return await d.select(
-      `SELECT path, ${idSql} AS sound_id, name, volume, color, global_index, active, ${gifId} AS gif_id, ${gifX} AS gif_pos_x, ${gifY} AS gif_pos_y, ${addedAt} AS added_at, ${fileSize} AS file_size, ${duration} AS duration_secs, ${looping} AS looping FROM sounds ORDER BY global_index ASC`,
+      `SELECT path, ${idSql} AS sound_id, name, volume, color, global_index, active, ${colOrNull('gif_id')} AS gif_id, ${colOrNull('gif_pos_x')} AS gif_pos_x, ${colOrNull('gif_pos_y')} AS gif_pos_y, ${colOrNull('added_at')} AS added_at, ${colOrNull('file_size')} AS file_size, ${colOrNull('duration_secs')} AS duration_secs, ${colOrNull('looping')} AS looping, ${colOrNull('channel')} AS channel, ${colOrNull('cue_start')} AS cue_start, ${colOrNull('cue_end')} AS cue_end, ${colOrNull('fade_in')} AS fade_in, ${colOrNull('fade_out')} AS fade_out, ${colOrNull('playback_rate')} AS playback_rate, ${colOrNull('fx_preset')} AS fx_preset, ${colOrNull('pool_paths')} AS pool_paths, ${colOrNull('pool_mode')} AS pool_mode, ${colOrNull('midi_binding')} AS midi_binding, ${colOrNull('gamepad_binding')} AS gamepad_binding FROM sounds ORDER BY global_index ASC`,
     )
   } catch {
     return await d.select(
@@ -640,6 +712,10 @@ export async function loadConfig(d: Database): Promise<ProjectConfig> {
         try { settings.selectedTagIds = JSON.parse(value) } catch { settings.selectedTagIds = [] }
         if (!Array.isArray(settings.selectedTagIds)) settings.selectedTagIds = []
         break
+      case 'duckingEnabled': settings.duckingEnabled = value === 'true'; break
+      case 'duckLevel': settings.duckLevel = Math.max(0.05, Math.min(0.9, Number(value) || 0.25)); break
+      case 'duckAttackMs': settings.duckAttackMs = Math.max(10, Math.min(2000, Number(value) || 80)); break
+      case 'duckReleaseMs': settings.duckReleaseMs = Math.max(50, Math.min(5000, Number(value) || 450)); break
       case 'cacheMaxSizeMib': settings.cacheMaxSizeMib = Number(value); break
       case 'cacheMaxEntryMib': settings.cacheMaxEntryMib = Number(value); break
       case 'outputVolume': settings.outputVolume = Number(value); break
@@ -714,6 +790,16 @@ export async function loadConfig(d: Database): Promise<ProjectConfig> {
     for (const l of links) {
       if (l.tab !== 'All') tabIndexes[l.tab] = l.tab_index
     }
+    let poolPaths: string[] | undefined
+    if (s.pool_paths) {
+      try {
+        const parsed = JSON.parse(s.pool_paths)
+        if (Array.isArray(parsed) && parsed.length) poolPaths = parsed.map(String)
+      } catch { /* ignore */ }
+    }
+    const fxPreset = (s.fx_preset === 'radio' || s.fx_preset === 'reverb' || s.fx_preset === 'echo' || s.fx_preset === 'bassboost')
+      ? s.fx_preset
+      : undefined
     return {
       path: s.path,
       id: s.sound_id || '',
@@ -732,6 +818,17 @@ export async function loadConfig(d: Database): Promise<ProjectConfig> {
       ...(s.file_size != null ? { fileSize: Number(s.file_size) } : {}),
       ...(s.duration_secs != null ? { durationSecs: Number(s.duration_secs) } : {}),
       looping: s.looping === 1,
+      ...(s.channel === 'bgm' ? { channel: 'bgm' as const } : {}),
+      ...(s.cue_start != null && Number(s.cue_start) > 0 ? { cueStartSecs: Number(s.cue_start) } : {}),
+      ...(s.cue_end != null && Number(s.cue_end) > 0 ? { cueEndSecs: Number(s.cue_end) } : {}),
+      ...(s.fade_in != null && Number(s.fade_in) > 0 ? { fadeInSecs: Number(s.fade_in) } : {}),
+      ...(s.fade_out != null && Number(s.fade_out) > 0 ? { fadeOutSecs: Number(s.fade_out) } : {}),
+      ...(s.playback_rate != null && Math.abs(Number(s.playback_rate) - 1) > 1e-3 ? { playbackRate: Number(s.playback_rate) } : {}),
+      ...(fxPreset ? { fxPreset } : {}),
+      ...(poolPaths ? { poolPaths } : {}),
+      ...(s.pool_mode === 'sequential' ? { poolMode: 'sequential' as const } : {}),
+      ...(s.midi_binding ? { midiBinding: s.midi_binding } : {}),
+      ...(s.gamepad_binding ? { gamepadBinding: s.gamepad_binding } : {}),
     }
   })
 
@@ -797,7 +894,116 @@ async function batchInsert(
   }
 }
 
-export async function saveConfig(d: Database, config: ProjectConfig): Promise<void> {
+const SOUND_COLS = [
+  'path',
+  'sound_id',
+  'name',
+  'volume',
+  'color',
+  'global_index',
+  'active',
+  'gif_id',
+  'gif_pos_x',
+  'gif_pos_y',
+  'added_at',
+  'file_size',
+  'duration_secs',
+  'looping',
+  'channel',
+  'cue_start',
+  'cue_end',
+  'fade_in',
+  'fade_out',
+  'playback_rate',
+  'fx_preset',
+  'pool_paths',
+  'pool_mode',
+  'midi_binding',
+  'gamepad_binding',
+]
+
+function soundToRow(f: SoundFile): unknown[] {
+  return [
+    f.path,
+    f.id || '',
+    f.name,
+    f.volume ?? 1,
+    f.color ?? null,
+    f.index ?? 0,
+    f.active ? 1 : 0,
+    f.gifId ?? null,
+    f.gifPosX ?? 50,
+    f.gifPosY ?? 50,
+    f.addedAt ?? null,
+    f.fileSize ?? null,
+    f.durationSecs ?? null,
+    f.looping ? 1 : 0,
+    f.channel ?? 'sfx',
+    f.cueStartSecs ?? null,
+    f.cueEndSecs ?? null,
+    f.fadeInSecs ?? null,
+    f.fadeOutSecs ?? null,
+    f.playbackRate ?? 1,
+    f.fxPreset ?? 'none',
+    f.poolPaths?.length ? JSON.stringify(f.poolPaths) : null,
+    f.poolMode ?? 'random',
+    f.midiBinding ?? null,
+    f.gamepadBinding ?? null,
+  ]
+}
+
+async function batchUpsert(
+  d: Database,
+  table: string,
+  cols: string[],
+  conflictCol: string,
+  rows: unknown[][],
+  chunkRows = 200,
+): Promise<void> {
+  if (rows.length === 0) return
+  const maxRows = Math.max(1, Math.min(chunkRows, Math.floor(900 / Math.max(cols.length, 1))))
+  const colSql = cols.join(', ')
+  const updateSql = cols
+    .filter((c) => c !== conflictCol)
+    .map((c) => `${c} = excluded.${c}`)
+    .join(', ')
+  for (let i = 0; i < rows.length; i += maxRows) {
+    const chunk = rows.slice(i, i + maxRows)
+    const placeholders: string[] = []
+    const params: unknown[] = []
+    let p = 1
+    for (const row of chunk) {
+      placeholders.push('(' + cols.map(() => `$${p++}`).join(', ') + ')')
+      params.push(...row)
+    }
+    await d.execute(
+      `INSERT INTO ${table} (${colSql}) VALUES ${placeholders.join(', ')} ON CONFLICT(${conflictCol}) DO UPDATE SET ${updateSql}`,
+      params,
+    )
+  }
+}
+
+async function batchDeleteByColumn(
+  d: Database,
+  table: string,
+  col: string,
+  values: string[],
+  chunkSize = 150,
+): Promise<void> {
+  const unique = [...new Set(values.filter(Boolean))]
+  if (!unique.length) return
+  for (let i = 0; i < unique.length; i += chunkSize) {
+    const batch = unique.slice(i, i + chunkSize)
+    const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(', ')
+    await d.execute(`DELETE FROM ${table} WHERE ${col} IN (${placeholders})`, batch)
+  }
+}
+
+export async function saveConfig(
+  d: Database,
+  config: ProjectConfig,
+  prevConfig?: ProjectConfig | null,
+): Promise<void> {
   // Do NOT wrap this in BEGIN/COMMIT. tauri-plugin-sql uses an sqlx pool;
   // each execute() may land on a different connection. BEGIN on conn A +
   // DELETE on conn B = SQLITE_BUSY ("database is locked"). An abandoned
@@ -814,6 +1020,66 @@ export async function saveConfig(d: Database, config: ProjectConfig): Promise<vo
       if (String(e).includes('Refusing to persist')) throw e
     }
   }
+
+  dedupeTabList(config)
+  const diff = computeConfigDiff(prevConfig, config, normalizeTabTransition, normalizeSortMode)
+
+  if (!diff.fullSync) {
+    if (!diff.hasChanges) return
+    if (diff.settingsUpsert.length) {
+      await batchUpsert(d, 'settings', ['key', 'value'], 'key', diff.settingsUpsert)
+    }
+    if (diff.tabsChanged) {
+      await d.execute('DELETE FROM tabs')
+      const tabRows = config.tabList.map((t, i) => [t.name, t.color ?? null, i, t.buttonAlign ?? null])
+      await batchInsert(d, 'tabs', ['name', 'color', 'position', 'button_align'], tabRows)
+    }
+    if (diff.soundsDeletePaths.length) {
+      await batchDeleteByColumn(d, 'sounds', 'path', diff.soundsDeletePaths)
+    }
+    if (diff.soundsUpsert.length) {
+      await batchUpsert(d, 'sounds', SOUND_COLS, 'path', diff.soundsUpsert.map(soundToRow))
+    }
+    if (diff.soundTabsDeletePaths.length) {
+      await batchDeleteByColumn(d, 'sound_tabs', 'sound_path', diff.soundTabsDeletePaths)
+    }
+    if (diff.soundTabsInsert.length) {
+      await batchInsert(d, 'sound_tabs', ['sound_path', 'tab', 'tab_index'], diff.soundTabsInsert)
+    }
+    if (diff.tagsChanged) {
+      try { await d.execute('DELETE FROM tags') } catch { /* old db */ }
+      const tagRows = (config.tags ?? []).map((t) => [t.id, t.name ?? '', t.color || '#00d4ff'])
+      await batchInsert(d, 'tags', ['id', 'name', 'color'], tagRows)
+    }
+    if (diff.soundTagsDeletePaths.length) {
+      try { await batchDeleteByColumn(d, 'sound_tags', 'sound_path', diff.soundTagsDeletePaths) } catch { /* old db */ }
+    }
+    if (diff.soundTagsInsert.length) {
+      await batchInsert(d, 'sound_tags', ['sound_path', 'tag_id'], diff.soundTagsInsert)
+    }
+    if (diff.separatorsChanged) {
+      await d.execute('DELETE FROM separators')
+      const sepRows = (config.separators ?? []).map((sep) => [
+        sep.id,
+        sep.tab,
+        sep.position,
+        sep.name ?? null,
+        sep.borderColor ?? null,
+        sep.nameColor ?? null,
+        sep.bgColor ?? null,
+        sep.buttonAlign ?? null,
+      ])
+      await batchInsert(
+        d,
+        'separators',
+        ['id', 'tab', 'position', 'name', 'border_color', 'name_color', 'bg_color', 'button_align'],
+        sepRows,
+      )
+    }
+    return
+  }
+
+  // Full sync fallback when no previous persisted baseline is provided.
   await d.execute('DELETE FROM settings')
   await d.execute('DELETE FROM tabs')
   await d.execute('DELETE FROM sounds')
@@ -822,48 +1088,9 @@ export async function saveConfig(d: Database, config: ProjectConfig): Promise<vo
   try { await d.execute('DELETE FROM tags') } catch { /* table missing on very old files */ }
   try { await d.execute('DELETE FROM sound_tags') } catch { /* table missing on very old files */ }
 
-  const s = config.settings
-  // Note: outputSource / outputHost / outputVolume / ASIO channels are app-wide
-  // (app-config.db) and must not be written into the project file.
-  const settingsRows: [string, string][] = [
-    ['theme', s.theme ?? 'soundninja'],
-    ['customCss', s.customCss ?? ''],
-    ['stopOnRetrigger', String(s.stopOnRetrigger ?? true)],
-    ['overlapSounds', String(s.overlapSounds ?? false)],
-    ['showPlayer', String(s.showPlayer ?? true)],
-    ['playerLarge', String(s.playerLarge ?? false)],
-    ['showWaveform', String(s.showWaveform !== false)],
-    ['cacheMaxSizeMib', String(s.cacheMaxSizeMib ?? 256)],
-    ['cacheMaxEntryMib', String(s.cacheMaxEntryMib ?? 128)],
-    ['uniformButtonHeight', String(s.uniformButtonHeight ?? false)],
-    ['allowReorder', String(s.allowReorder ?? true)],
-    ['gifPlayOnHover', String(s.gifPlayOnHover !== false)],
-    ['preloadGifs', String(s.preloadGifs === true)],
-    ['tabTransition', normalizeTabTransition(s.tabTransition)],
-    ['soundHotkeys', JSON.stringify(s.soundHotkeys ?? [])],
-    ['perSoundVolumeV1', String(s.perSoundVolumeV1 === true)],
-    ['sortMode', normalizeSortMode(s.sortMode)],
-    ['selectedTagIds', JSON.stringify(Array.isArray(s.selectedTagIds) ? s.selectedTagIds : [])],
-    ['primaryColor', s.primaryColor ?? '#00d4ff'],
-    ['primaryHover', s.primaryHover ?? '#33ddff'],
-    ['bg', s.bg ?? '#222831'],
-    ['bg2', s.bg2 ?? '#1a1e25'],
-    ['btnBg', s.btnBg ?? '#363f4d'],
-    ['btnBgHover', s.btnBgHover ?? '#434e5f'],
-    ['btnText', s.btnText ?? '#eeeeee'],
-    ['btnTextHover', s.btnTextHover ?? '#00d4ff'],
-    ['btnBorder', s.btnBorder ?? '#00d4ff'],
-    ['btnBorderHover', s.btnBorderHover ?? '#33ddff'],
-    ['tabBg', s.tabBg ?? '#00d4ff33'],
-    ['tabBgHover', s.tabBgHover ?? '#00d4ff66'],
-    ['tabText', s.tabText ?? '#eeeeee'],
-    ['tabTextHover', s.tabTextHover ?? '#eeeeee'],
-    ['tabBorder', s.tabBorder ?? '#00d4ff'],
-    ['tabBorderHover', s.tabBorderHover ?? '#33ddff'],
-  ]
+  const settingsRows = buildSettingsRows(config.settings, normalizeTabTransition, normalizeSortMode)
   await batchInsert(d, 'settings', ['key', 'value'], settingsRows)
 
-  dedupeTabList(config)
   const tabRows = config.tabList.map((t, i) => [
     t.name,
     t.color ?? null,
@@ -875,33 +1102,13 @@ export async function saveConfig(d: Database, config: ProjectConfig): Promise<vo
   const soundRows: unknown[][] = []
   const soundTabRows: unknown[][] = []
   for (const f of config.files) {
-    soundRows.push([
-      f.path,
-      f.id || '',
-      f.name,
-      f.volume ?? 1,
-      f.color ?? null,
-      f.index ?? 0,
-      f.active ? 1 : 0,
-      f.gifId ?? null,
-      f.gifPosX ?? 50,
-      f.gifPosY ?? 50,
-      f.addedAt ?? null,
-      f.fileSize ?? null,
-      f.durationSecs ?? null,
-      f.looping ? 1 : 0,
-    ])
+    soundRows.push(soundToRow(f))
     for (const tab of f.tabs ?? ['All']) {
       const tabIdx = tab === 'All' ? f.index ?? 0 : f.tabIndexes?.[tab] ?? 0
       soundTabRows.push([f.path, tab, tabIdx])
     }
   }
-  await batchInsert(
-    d,
-    'sounds',
-    ['path', 'sound_id', 'name', 'volume', 'color', 'global_index', 'active', 'gif_id', 'gif_pos_x', 'gif_pos_y', 'added_at', 'file_size', 'duration_secs', 'looping'],
-    soundRows
-  )
+  await batchInsert(d, 'sounds', SOUND_COLS, soundRows)
   await batchInsert(d, 'sound_tabs', ['sound_path', 'tab', 'tab_index'], soundTabRows)
 
   const tagRows = (config.tags ?? []).map((t) => [t.id, t.name ?? '', t.color || '#00d4ff'])
@@ -930,6 +1137,47 @@ export async function saveConfig(d: Database, config: ProjectConfig): Promise<vo
     ['id', 'tab', 'position', 'name', 'border_color', 'name_color', 'bg_color', 'button_align'],
     sepRows,
   )
+}
+
+// ── Cached waveform peaks (separate from saveConfig) ─────────────────────────
+export async function loadCachedWaveformPeaks(
+  d: Database,
+  path: string,
+  buckets: number,
+): Promise<number[] | null> {
+  if (!path) return null
+  const cacheKey = `${path}::${buckets}`
+  try {
+    const rows = await d.select<{ peaks: string }[]>(
+      'SELECT peaks FROM waveform_peaks WHERE cache_key = $1',
+      [cacheKey],
+    )
+    const raw = rows?.[0]?.peaks
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed.map(Number) : null
+  } catch {
+    return null
+  }
+}
+
+export async function saveCachedWaveformPeaks(
+  d: Database,
+  path: string,
+  buckets: number,
+  peaks: number[],
+): Promise<void> {
+  if (!path || !peaks.length) return
+  const cacheKey = `${path}::${buckets}`
+  try {
+    await d.execute(
+      `INSERT INTO waveform_peaks (cache_key, path, buckets, peaks) VALUES ($1, $2, $3, $4)
+       ON CONFLICT(cache_key) DO UPDATE SET peaks = excluded.peaks`,
+      [cacheKey, path, buckets, JSON.stringify(peaks)],
+    )
+  } catch {
+    /* ignore cache write errors on read-only or legacy DBs */
+  }
 }
 
 // ── GIF blobs (separate from the full-resync save; never wiped by saveConfig) ─

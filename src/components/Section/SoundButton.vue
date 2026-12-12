@@ -23,6 +23,14 @@
             :style="{ objectPosition: gifPosX + '% ' + gifPosY + '%' }"
         />
         <span class="sound-label">{{ sound.name }}</span>
+        <span v-if="metaBadges.length" class="sound-meta-badges" aria-hidden="true">
+          <span
+            v-for="b in metaBadges"
+            :key="b.key"
+            class="sound-meta-badge"
+            :class="'sound-meta-badge--' + b.kind"
+          >{{ b.label }}</span>
+        </span>
         <span v-if="showBadges && badgeTags.length" class="sound-tag-badges" aria-hidden="true">
           <span
             v-for="tag in badgeTags"
@@ -126,5 +134,30 @@ const badgeTags = computed(() => {
     if (out.length >= badgeCap.value) break
   }
   return out
+})
+
+const metaBadges = computed(() => {
+  const s = props.sound
+  const out = []
+  if (s.channel === 'bgm') out.push({ key: 'bgm', kind: 'bgm', label: 'BGM' })
+  if (Array.isArray(s.poolPaths) && s.poolPaths.length > 0) {
+    out.push({
+      key: 'pool',
+      kind: 'pool',
+      label: `${s.poolMode === 'sequential' ? 'SEQ' : 'RND'} ${s.poolPaths.length + 1}`,
+    })
+  }
+  if (s.fxPreset && s.fxPreset !== 'none') {
+    out.push({ key: 'fx', kind: 'fx', label: s.fxPreset.toUpperCase() })
+  }
+  if (typeof s.playbackRate === 'number' && Math.abs(s.playbackRate - 1) > 0.01) {
+    out.push({ key: 'rate', kind: 'fx', label: `${Number(s.playbackRate).toFixed(2).replace(/\.?0+$/, '')}x` })
+  }
+  if (s.cueStartSecs || s.cueEndSecs || s.fadeInSecs || s.fadeOutSecs) {
+    out.push({ key: 'cue', kind: 'cue', label: 'CUE' })
+  }
+  if (s.midiBinding) out.push({ key: 'midi', kind: 'ctrl', label: 'MIDI' })
+  if (s.gamepadBinding) out.push({ key: 'gp', kind: 'ctrl', label: 'PAD' })
+  return out.slice(0, 3)
 })
 </script>

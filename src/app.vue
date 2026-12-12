@@ -23,6 +23,7 @@
       <DropOverlay />
       <ContextMenu />
       <LazyGifPickerDialog v-if="appStore.gifPickerIndex != null" />
+      <LazyPadEditorDialog v-if="appStore.padEditorIndex != null" />
       <UpdateDialog ref="updateDialogRef" />
       <DialogField
         v-if="unsavedPrompt"

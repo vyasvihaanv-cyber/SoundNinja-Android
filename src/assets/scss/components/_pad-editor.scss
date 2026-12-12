@@ -1,0 +1,359 @@
+@use '../abstracts/variables' as *;
+
+// Pad audio, FX, pool & MIDI/Gamepad dialog
+.pad-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  min-width: min(46rem, 84vw);
+  max-width: 52rem;
+  color: var(--color-text, #{$white});
+
+  &__tabs {
+    display: flex;
+    gap: 0.45rem;
+    border-bottom: 0.14rem solid color-mix(in srgb, var(--color-text, #{$white}) 14%, transparent);
+    padding-bottom: 0.6rem;
+  }
+
+  &__tab {
+    padding: 0.55rem 1.1rem;
+    border-radius: 0.55rem;
+    border: 0.12rem solid transparent;
+    background: transparent;
+    color: color-mix(in srgb, var(--color-text, #{$white}) 72%, transparent);
+    font-family: $fontSemiBold;
+    font-size: 1.3rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+
+    &:hover {
+      color: var(--color-text, #{$white});
+      background: color-mix(in srgb, var(--color-text, #{$white}) 7%, transparent);
+    }
+
+    &.is-active {
+      color: var(--primary_color);
+      border-color: color-mix(in srgb, var(--primary_color) 55%, transparent);
+      background: color-mix(in srgb, var(--primary_color) 16%, transparent);
+    }
+  }
+
+  &__count {
+    font-size: 1.05rem;
+    padding: 0.08rem 0.45rem;
+    border-radius: 0.35rem;
+    background: var(--primary_color);
+    color: var(--color-bg, #{$color-bg});
+    font-family: $fontBold;
+  }
+
+  &__panel {
+    display: flex;
+    flex-direction: column;
+    gap: 1.1rem;
+  }
+
+  &__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.2rem;
+    flex-wrap: wrap;
+
+    &--compact {
+      margin-top: 0.4rem;
+    }
+  }
+
+  &__label {
+    font-family: $fontSemiBold;
+    font-size: 1.3rem;
+    color: var(--color-text, #{$white});
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+
+    strong {
+      color: var(--primary_color);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+  }
+
+  &__seg {
+    display: inline-flex;
+    border: 0.14rem solid color-mix(in srgb, var(--color-text, #{$white}) 20%, transparent);
+    border-radius: 0.6rem;
+    overflow: hidden;
+  }
+
+  &__seg-btn {
+    padding: 0.5rem 1.2rem;
+    border: 0;
+    background: transparent;
+    color: color-mix(in srgb, var(--color-text, #{$white}) 75%, transparent);
+    font-family: $fontBold;
+    font-size: 1.2rem;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+
+    &.is-active {
+      background: var(--primary_color);
+      color: var(--color-bg, #{$color-bg});
+    }
+  }
+
+  &__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.9rem;
+  }
+
+  &__field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-family: $fontSemiBold;
+    font-size: 1.2rem;
+    color: color-mix(in srgb, var(--color-text, #{$white}) 85%, transparent);
+
+    .ui-input {
+      width: 100%;
+      box-sizing: border-box;
+    }
+  }
+
+  &__slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    flex: 1;
+    max-width: 24rem;
+  }
+
+  &__range {
+    flex: 1;
+    accent-color: var(--primary_color);
+    cursor: pointer;
+  }
+
+  &__mini {
+    height: 2.6rem;
+    padding: 0 0.75rem;
+    font-size: 1.1rem;
+  }
+
+  &__select {
+    min-width: 18rem;
+    cursor: pointer;
+
+    option {
+      background: var(--color-bg, #{$color-bg});
+    }
+  }
+
+  &__divider {
+    height: 0.12rem;
+    background: color-mix(in srgb, var(--color-text, #{$white}) 14%, transparent);
+  }
+
+  &__ducking {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  &__check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7rem;
+    font-family: $fontSemiBold;
+    font-size: 1.3rem;
+    cursor: pointer;
+
+    input[type='checkbox'] {
+      width: 1.6rem;
+      height: 1.6rem;
+      accent-color: var(--primary_color);
+    }
+  }
+
+  &__hint {
+    margin: 0;
+    font-size: 1.25rem;
+    opacity: 0.78;
+    line-height: 1.45;
+  }
+
+  &__pool-add {
+    display: flex;
+    gap: 0.6rem;
+
+    .pad-editor__select {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+
+  &__pool-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 18rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+
+  &__pool-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.8rem;
+    padding: 0.6rem 0.9rem;
+    border-radius: 0.55rem;
+    background: color-mix(in srgb, var(--color-text, #{$white}) 6%, transparent);
+    border: 0.12rem solid color-mix(in srgb, var(--color-text, #{$white}) 12%, transparent);
+    font-size: 1.25rem;
+
+    &--primary {
+      border-color: color-mix(in srgb, var(--primary_color) 45%, transparent);
+    }
+  }
+
+  &__pool-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__pool-tag {
+    font-size: 1.05rem;
+    font-family: $fontBold;
+    color: var(--primary_color);
+    text-transform: uppercase;
+  }
+
+  &__pool-remove {
+    border: 0;
+    background: transparent;
+    color: $warn;
+    font-size: 1.3rem;
+    cursor: pointer;
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.35rem;
+
+    &:hover {
+      background: rgba($warn, 0.15);
+    }
+  }
+
+  &__trigger-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.85rem 1rem;
+    border-radius: 0.65rem;
+    background: color-mix(in srgb, var(--color-text, #{$white}) 5%, transparent);
+    border: 0.12rem solid color-mix(in srgb, var(--color-text, #{$white}) 12%, transparent);
+    flex-wrap: wrap;
+  }
+
+  &__trigger-title {
+    font-family: $fontBold;
+    font-size: 1.3rem;
+  }
+
+  &__trigger-val {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 1.15rem;
+    color: var(--primary_color);
+    margin-top: 0.2rem;
+  }
+
+  &__trigger-btns {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  &__devices {
+    padding: 0.7rem 0.9rem;
+    border-radius: 0.55rem;
+    background: color-mix(in srgb, var(--color-bg, #{$color-bg}) 65%, transparent);
+    font-size: 1.15rem;
+    opacity: 0.8;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  &__footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.7rem;
+    padding-top: 0.4rem;
+    border-top: 0.12rem solid color-mix(in srgb, var(--color-text, #{$white}) 12%, transparent);
+  }
+}
+
+// Compact pad feature badges on SoundButton + large-board rendering hint
+.Soundbtn {
+  content-visibility: auto;
+  contain-intrinsic-size: 160px 88px;
+}
+
+.sound-meta-badges {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.28rem;
+  margin-top: 0.35rem;
+  pointer-events: none;
+}
+
+.sound-meta-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  padding: 0.16rem 0.4rem;
+  border-radius: 0.32rem;
+  color: var(--btn-text, #{$white});
+  background: color-mix(in srgb, var(--color-bg, #1a1e25) 76%, transparent);
+  border: 0.1rem solid color-mix(in srgb, var(--primary_color) 55%, transparent);
+
+  &--bgm {
+    border-color: #f59e0b;
+    color: #fcd34d;
+  }
+
+  &--pool {
+    border-color: #a78bfa;
+    color: #ddd6fe;
+  }
+
+  &--fx {
+    border-color: var(--primary_color);
+    color: var(--primary_color);
+  }
+
+  &--ctrl {
+    border-color: #34d399;
+    color: #a7f3d0;
+  }
+}
+
+.board-window-more {
+  flex: 0 0 100%;
+  display: flex;
+  justify-content: center;
+  padding: 1.2rem 0 2rem;
+}

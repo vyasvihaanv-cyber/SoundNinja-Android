@@ -480,7 +480,8 @@
     "showInFolderFailed": "Impossible d’ouvrir ce fichier dans l’explorateur",
     "replaceAudioFailed": "Impossible de remplacer le fichier audio",
     "volume": "Volume",
-    "loop": "Boucle"
+    "loop": "Boucle",
+    "padAudioFx": "Audio, FX et déclencheurs…"
   },
   "gifPicker": {
     "title": "Image de fond",
@@ -552,7 +553,8 @@
     "selectProject": "Sélectionner un projet",
     "settings": "Paramètres",
     "about": "À propos",
-    "multiSelect": "Sélection multiple"
+    "multiSelect": "Sélection multiple",
+    "splitDoc": "Écran partagé : script / PDF"
   },
   "filter": {
     "title": "Filtre",
@@ -674,5 +676,65 @@
     "foldersUnsupported": "La sélection de dossiers n'est pas prise en charge via les URI Android. Choisissez des fichiers audio ou importez un soundboard .zip.",
     "micPermissionDenied": "L'autorisation du microphone est requise pour enregistrer de l'audio.",
     "hotkeysDesktopOnly": "Les raccourcis clavier s'appliquent lorsqu'un clavier physique est connecté."
+  },
+  "board": {
+    "loadMorePads": "Charger {remaining} pads de plus"
+  },
+  "padEditor": {
+    "title": "Réglages du pad — {name}",
+    "tabAudio": "Audio & FX",
+    "tabPool": "Pool aléatoire",
+    "tabTriggers": "MIDI & Manette",
+    "channel": "Couche audio",
+    "cueStart": "Début cue (s)",
+    "cueEnd": "Fin cue (s)",
+    "fadeIn": "Fondu entrée (s)",
+    "fadeOut": "Fondu sortie (s)",
+    "speed": "Vitesse / Pitch",
+    "fxPreset": "Effet FX",
+    "fxNone": "Aucun",
+    "fxRadio": "Radio / Interphone",
+    "fxReverb": "Réverb salle",
+    "fxEcho": "Écho bande",
+    "fxBass": "Boost basses",
+    "duckingEnable": "Baisser automatiquement la BGM lors d’un SFX",
+    "duckLevel": "Niveau BGM atténué",
+    "poolHint": "Ajoutez des clips pour transformer ce pad en lecteur aléatoire ou séquentiel.",
+    "poolMode": "Mode de lecture",
+    "poolRandom": "Aléatoire (sans répétition)",
+    "poolSequential": "Séquentiel",
+    "poolPickExisting": "Choisir un autre son du board…",
+    "poolAdd": "Ajouter",
+    "poolPrimary": "Principal",
+    "triggersHint": "Déclenchez ce pad en direct depuis un contrôleur MIDI ou une manette.",
+    "midiBinding": "Note MIDI / CC",
+    "gamepadBinding": "Bouton manette",
+    "unbound": "Non assigné",
+    "learnMidi": "Apprendre MIDI",
+    "learnGamepad": "Apprendre bouton",
+    "listening": "Appuyez…",
+    "clear": "Effacer",
+    "noDevices": "Aucun détecté"
+  },
+  "splitDoc": {
+    "title": "Script / Document",
+    "openFile": "Ouvrir",
+    "sample": "Exemple",
+    "loadSample": "Charger un script exemple",
+    "newScript": "Nouveau script",
+    "edit": "Éditer",
+    "preview": "Lire",
+    "editToggle": "Basculer édition / lecture",
+    "fontSmaller": "Réduire le texte",
+    "fontLarger": "Agrandir le texte",
+    "swapSide": "Inverser le côté",
+    "close": "Fermer l’écran partagé",
+    "resizeHandle": "Redimensionner le panneau",
+    "searchPlaceholder": "Rechercher dans le script…",
+    "insertCue": "+ Insérer un cue SFX…",
+    "emptyTitle": "Lecteur de script et PDF côte à côte",
+    "emptyHint": "Ouvrez ou glissez un PDF, un scénario (.txt, .fountain, .md, .docx) ou une image à côté du soundboard. Utilisez [SFX: Nom] pour lancer un son depuis le texte.",
+    "editorPlaceholder": "Collez ou écrivez votre script ici. Ajoutez [SFX: Airhorn Blast] pour créer des cues cliquables…",
+    "triggerCueHint": "Lancer le pad : {name}"
   }
 }
