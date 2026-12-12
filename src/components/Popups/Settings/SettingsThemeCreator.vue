@@ -370,6 +370,7 @@ import {
 } from '~/utils/themeTokens'
 import { leadHue, shiftColorRecord } from '~/utils/hue'
 import { isMobile } from '~/utils/platform'
+import { isTauriWebShimActive } from '~/utils/tauriWebShim'
 import { readTextFromUriOrPath, stageUriToLocal, writeTextToUriOrPath } from '~/utils/androidUri'
 
 const { t } = useI18n()
@@ -745,7 +746,7 @@ const closePrompt = ref(false)
 
 async function destroyThemeWindow() {
   closePrompt.value = false
-  if (isMobile()) {
+  if (isMobile() || isTauriWebShimActive()) {
     appStore.closeToolModal()
     return
   }
@@ -763,7 +764,7 @@ function requestClose() {
 defineExpose({ requestClose })
 
 onMounted(() => {
-  if (isMobile()) return
+  if (isMobile() || isTauriWebShimActive()) return
   getCurrentWindow().onCloseRequested((event) => {
     event.preventDefault()
     closePrompt.value = true

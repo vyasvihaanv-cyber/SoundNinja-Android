@@ -59,7 +59,7 @@ export default defineNuxtConfig({
 
   // Pin IPv4 so Tauri WebView2 does not hit ::1 / localhost and reset the socket.
   devServer: {
-    host: '127.0.0.1',
+    host: '0.0.0.0',
     port: 3000,
   },
 
@@ -76,11 +76,12 @@ export default defineNuxtConfig({
     },
     'vite:extendConfig'(config) {
       const server = (config.server || {}) as Record<string, unknown>
-      server.host = '127.0.0.1'
+      server.host = '0.0.0.0'
       server.port = 3000
       server.strictPort = true
-      // No hmr.port — Vite would open a second WS bind on 3000 and collide with HTTP.
-      server.hmr = { protocol: 'ws', host: '127.0.0.1' }
+      server.allowedHosts = true
+      // Respect DISABLE_HMR in preview containers; otherwise bind WS on same HTTP server.
+      server.hmr = process.env.DISABLE_HMR === 'true' ? false : { protocol: 'ws', host: '127.0.0.1' }
       Object.assign(config, { server })
     },
     'vite:serverCreated'(viteServer: { httpServer?: { on: Function }; ws?: { on?: Function } }) {
@@ -131,8 +132,12 @@ export default defineNuxtConfig({
 
   vite: {
     clearScreen: false,
+    resolve: {
+      dedupe: ['vue', '@vue/runtime-core', '@vue/runtime-dom', '@vue/reactivity', 'pinia', 'vue-router'],
+    },
     server: {
       strictPort: true,
+      allowedHosts: true,
     },
     envPrefix: ['VITE_', 'TAURI_'],
     optimizeDeps: {
@@ -141,6 +146,7 @@ export default defineNuxtConfig({
         '@tauri-apps/api/app',
         '@tauri-apps/api/core',
         '@tauri-apps/api/event',
+        '@tauri-apps/api/webview',
         '@tauri-apps/api/webviewWindow',
         '@tauri-apps/api/window',
         '@tauri-apps/plugin-dialog',
@@ -203,8 +209,4 @@ export default defineNuxtConfig({
   },
 
   devtools: { enabled: false },
-
-  experimental: {
-    viteEnvironmentApi: true,
-  },
 })

@@ -3,7 +3,7 @@
     <!-- Top row: app title + window controls -->
     <div class="titlebar" data-tauri-drag-region>
       <span class="titlebar__title" data-tauri-drag-region>{{ windowTitle }}</span>
-      <div class="titlebar__controls">
+      <div v-if="!isWebShim" class="titlebar__controls">
         <button class="titlebar__btn titlebar__btn--min" @click="minimize" :aria-label="$t('titlebar.minimize')">
           <svg viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
             <rect x="1" y="5.5" width="10" height="1" rx="0.5" fill="currentColor"/>
@@ -94,8 +94,10 @@
 import { platform } from '@tauri-apps/plugin-os'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { emit } from '@tauri-apps/api/event'
+import { isTauriWebShimActive } from '~/utils/tauriWebShim'
 
 const appSettings = useAppSettingsStore()
+const isWebShim = isTauriWebShimActive()
 
 const isDesktopChrome = ref(false)
 const isMainWindow = ref(true)
@@ -250,28 +252,37 @@ async function emitEvent(event: string, payload?: unknown) {
   await emit(event, payload)
 }
 
-const win = getCurrentWindow()
+function getWin() {
+  try {
+    return getCurrentWindow()
+  } catch {
+    return null
+  }
+}
+
 let unlistenResized: (() => void) | null = null
 
 async function refreshMaximized() {
   try {
-    isMaximized.value = await win.isMaximized()
+    const w = getWin()
+    isMaximized.value = w ? await w.isMaximized() : false
   } catch {
     isMaximized.value = false
   }
 }
 
-function minimize() { win.minimize() }
+function minimize() { getWin()?.minimize() }
 async function toggleMaximize() {
-  await win.toggleMaximize()
+  await getWin()?.toggleMaximize()
   await refreshMaximized()
 }
-function closeWindow() { win.close() }
+function closeWindow() { getWin()?.close() }
 
 onMounted(async () => {
+  const w = getWin()
   try {
-    isMainWindow.value = win.label === 'main'
-    windowTitle.value = (await win.title()) || (isMainWindow.value ? 'Sound Ninja' : win.label)
+    isMainWindow.value = w ? w.label === 'main' : true
+    windowTitle.value = (w && (await w.title())) || (isMainWindow.value ? 'Sound Ninja' : (w?.label ?? 'Sound Ninja'))
   } catch {
     isMainWindow.value = true
     windowTitle.value = 'Sound Ninja'
@@ -284,7 +295,7 @@ onMounted(async () => {
   }
   await refreshMaximized()
   try {
-    unlistenResized = await win.onResized(() => { refreshMaximized() })
+    if (w) unlistenResized = await w.onResized(() => { refreshMaximized() })
   } catch { /* non-tauri */ }
 })
 

@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { tt } from '~/utils/tt'
 import { isMobile } from '~/utils/platform'
+import { isTauriWebShimActive } from '~/utils/tauriWebShim'
 
 export type SecondaryWindowSpec = {
   label: string
@@ -62,7 +63,7 @@ function chromeDecorations(): boolean {
  * views open as full-screen in-app modal overlays inside the main WebView.
  */
 export async function openSecondaryWindow(spec: SecondaryWindowSpec): Promise<void> {
-  if (isMobile()) {
+  if (isMobile() || isTauriWebShimActive()) {
     const appStore = useAppStore()
     if (
       spec.label === 'record-editor'
@@ -106,7 +107,7 @@ export async function openSecondaryWindow(spec: SecondaryWindowSpec): Promise<vo
 
 /** Destroy a secondary window so its WebView2 process is released. */
 export async function destroySecondaryWindow(label: string): Promise<void> {
-  if (isMobile()) {
+  if (isMobile() || isTauriWebShimActive()) {
     const appStore = useAppStore()
     if (appStore.activeToolModal === label) {
       appStore.closeToolModal()

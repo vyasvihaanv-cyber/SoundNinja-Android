@@ -354,6 +354,7 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { open } from '@tauri-apps/plugin-dialog'
 import { platform } from '@tauri-apps/plugin-os'
 import { isMobile } from '~/utils/platform'
+import { isTauriWebShimActive } from '~/utils/tauriWebShim'
 import { parentDir } from '~/utils/projects'
 
 const { t } = useI18n()
@@ -1433,7 +1434,7 @@ async function importStaged(all: boolean) {
 
 async function destroyEditorWindow() {
   closePrompt.value = false
-  if (isMobile()) {
+  if (isMobile() || isTauriWebShimActive()) {
     useAppStore().closeToolModal()
     return
   }
