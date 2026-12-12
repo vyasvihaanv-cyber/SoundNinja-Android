@@ -6,6 +6,7 @@ import {
   openAppConfigDb,
   loadSettings as loadDbSettings,
   saveSetting,
+  saveSettingsBatch,
   addRecent,
   listRecent,
   removeRecent,
@@ -172,13 +173,17 @@ export const useAppSettingsStore = defineStore('appSettings', {
         this.inputLoopback = s.inputLoopback === '1' || s.inputLoopback === 'true'
       }
 
-      await this.refreshRecents()
       this.loaded = true
       this.applyNavbarSide()
-      await this.applyWindowChrome()
-      await this.applyAudioVolume()
-      await this.applyInputVolume()
-      await this.applyAsioChannelMap()
+      // Apply CSS chrome immediately, then sync OS chrome/audio/recents concurrently.
+      void this.applyChromeCss()
+      await Promise.all([
+        this.refreshRecents(),
+        this.applyWindowChrome(),
+        this.applyAudioVolume(),
+        this.applyInputVolume(),
+        this.applyAsioChannelMap(),
+      ])
       return s
     },
 
@@ -216,7 +221,7 @@ export const useAppSettingsStore = defineStore('appSettings', {
     async refreshRecents() {
       const d = await this._db()
       this.recentProjects = await listRecent(d, this.recentLimit)
-      await this.pushRecentsToMenu()
+      void this.pushRecentsToMenu()
     },
 
     async pushRecentsToMenu() {
@@ -230,9 +235,11 @@ export const useAppSettingsStore = defineStore('appSettings', {
     /** Records a project open in the recent list and as the last project. */
     async touchRecent(dbPath: string, name: string) {
       const d = await this._db()
-      await addRecent(d, dbPath, name)
+      await Promise.all([
+        addRecent(d, dbPath, name),
+        this.setLastProject(dbPath),
+      ])
       await trimRecent(d, this.recentLimit)
-      await this.setLastProject(dbPath)
       await this.refreshRecents()
     },
 
@@ -392,9 +399,11 @@ export const useAppSettingsStore = defineStore('appSettings', {
       if (partial.files) this.gifLocalFiles = uniquePaths(partial.files)
       if (partial.hidden) this.gifLocalHidden = uniquePaths(partial.hidden)
       const d = await this._db()
-      await saveSetting(d, 'gifLocalFolders', JSON.stringify(this.gifLocalFolders))
-      await saveSetting(d, 'gifLocalFiles', JSON.stringify(this.gifLocalFiles))
-      await saveSetting(d, 'gifLocalHidden', JSON.stringify(this.gifLocalHidden))
+      await saveSettingsBatch(d, [
+        ['gifLocalFolders', JSON.stringify(this.gifLocalFolders)],
+        ['gifLocalFiles', JSON.stringify(this.gifLocalFiles)],
+        ['gifLocalHidden', JSON.stringify(this.gifLocalHidden)],
+      ])
     },
 
     /** CSS --topbar_height only. Does not touch OS decorations or emit events. */
@@ -493,18 +502,20 @@ export const useAppSettingsStore = defineStore('appSettings', {
 
     async persistAudioSettings() {
       const d = await this._db()
-      await saveSetting(d, 'outputSource', this.outputSource || 'default')
-      await saveSetting(d, 'outputHost', this.outputHost || 'WASAPI')
-      await saveSetting(d, 'outputVolume', String(this.outputVolume))
-      await saveSetting(d, 'asioLeftChannel', this.asioLeftChannel != null ? String(this.asioLeftChannel) : '')
-      await saveSetting(d, 'asioRightChannel', this.asioRightChannel != null ? String(this.asioRightChannel) : '')
-      await saveSetting(d, 'asioInLeftChannel', this.asioInLeftChannel != null ? String(this.asioInLeftChannel) : '')
-      await saveSetting(d, 'asioInRightChannel', this.asioInRightChannel != null ? String(this.asioInRightChannel) : '')
-      await saveSetting(d, 'inputSource', this.inputSource || 'default')
-      await saveSetting(d, 'inputHost', this.inputHost || 'WASAPI')
-      await saveSetting(d, 'inputVolume', String(this.inputVolume))
-      await saveSetting(d, 'inputLoopback', this.inputLoopback ? '1' : '0')
-      await saveSetting(d, 'audioMigrated', '1')
+      await saveSettingsBatch(d, [
+        ['outputSource', this.outputSource || 'default'],
+        ['outputHost', this.outputHost || 'WASAPI'],
+        ['outputVolume', String(this.outputVolume)],
+        ['asioLeftChannel', this.asioLeftChannel != null ? String(this.asioLeftChannel) : ''],
+        ['asioRightChannel', this.asioRightChannel != null ? String(this.asioRightChannel) : ''],
+        ['asioInLeftChannel', this.asioInLeftChannel != null ? String(this.asioInLeftChannel) : ''],
+        ['asioInRightChannel', this.asioInRightChannel != null ? String(this.asioInRightChannel) : ''],
+        ['inputSource', this.inputSource || 'default'],
+        ['inputHost', this.inputHost || 'WASAPI'],
+        ['inputVolume', String(this.inputVolume)],
+        ['inputLoopback', this.inputLoopback ? '1' : '0'],
+        ['audioMigrated', '1'],
+      ])
       this.audioMigrated = true
     },
 

@@ -153,7 +153,7 @@ import { isUriPath, stageUriToLocal, writeLocalFileToUri } from '~/utils/android
 const jsonStore = useJsonHandelingStore()
 const appStore = useAppStore()
 const appSettings = useAppSettingsStore()
-const { t, setLocale } = useI18n()
+const { t, locale, setLocale } = useI18n()
 
 const mobileRecordEditorRef = ref(null)
 const mobileThemeCreatorRef = ref(null)
@@ -379,14 +379,17 @@ function isValidConfig(obj) {
 // Opens a project DB and records it in the recent-projects list.
 async function openProjectPath(dbPath) {
   await jsonStore.openProject(dbPath)
-  try {
-    await appSettings.touchRecent(dbPath, projectNameFromDbPath(dbPath))
-  } catch (e) {
-    // Project open is primary action; recents update failure should not abort flow.
+  // Record recents & validate missing files in the background so the board is interactive immediately.
+  appSettings.touchRecent(dbPath, projectNameFromDbPath(dbPath)).catch((e) => {
     console.error('Failed to update recent projects', e)
-  }
-  await jsonStore.validateSoundPaths()
-  if (jsonStore.missingPaths.length) appStore.setRelinkActive(true)
+  })
+  jsonStore.validateSoundPaths()
+    .then(() => {
+      if (jsonStore.currentProjectPath === dbPath && jsonStore.missingPaths.length) {
+        appStore.setRelinkActive(true)
+      }
+    })
+    .catch((e) => console.error('Failed to validate sound paths', e))
 }
 
 async function bootstrapProject() {
@@ -616,11 +619,18 @@ async function handleMenuImportSoundboard() {
     await jsonStore.openProject(dbPath)
     resolveImportedPaths(jsonStore.configFile, parentDir(dbPath))
     await jsonStore.persistNow()
-    await appSettings.touchRecent(dbPath, projectNameFromDbPath(dbPath))
-    await jsonStore.validateSoundPaths()
-    if (jsonStore.missingPaths.length) appStore.setRelinkActive(true)
     await applyPersistedTheme(jsonStore.configFile)
-    await syncGlobalSoundHotkeys()
+    appSettings.touchRecent(dbPath, projectNameFromDbPath(dbPath)).catch((e) => {
+      console.error('Failed to update recent projects', e)
+    })
+    jsonStore.validateSoundPaths()
+      .then(() => {
+        if (jsonStore.currentProjectPath === dbPath && jsonStore.missingPaths.length) {
+          appStore.setRelinkActive(true)
+        }
+      })
+      .catch(() => {})
+    void syncGlobalSoundHotkeys()
   } catch (e) {
     console.error('Import soundboard failed', e)
     appStore.setErrorActive(`${t('soundboard.importFailed')}\n\n${formatError(e)}`)
@@ -697,8 +707,12 @@ async function applyPersistedTheme(config) {
 
 async function applyBootLocale(code) {
   const next = resolveAppLocale(code)
-  await setLocale(next)
-  await appSettings.setLocale(next)
+  if (locale.value !== next) {
+    await setLocale(next)
+  }
+  if (appSettings.locale !== next) {
+    void appSettings.setLocale(next)
+  }
   invoke('rebuild_menu', { lang: next }).catch(() => {})
 }
 
@@ -718,11 +732,13 @@ function waitForLanguagePick(initial) {
 }
 
 onMounted(async () => {
-  await initPlatformFlags()
   splashLabel.value = t('splash.settings')
   splashPercent.value = 12
-  await appSettings.load()
-  splashPercent.value = 28
+  await Promise.all([
+    initPlatformFlags(),
+    appSettings.load(),
+  ])
+  splashPercent.value = 32
 
   unlistenChrome = await listen('sn:chrome-changed', (e) => {
     const payload = e?.payload
@@ -753,26 +769,26 @@ onMounted(async () => {
       await applyBootLocale(picked)
     }
   }
-  splashLabel.value = t('splash.fonts')
-  splashPercent.value = 48
-  // Register any uploaded custom fonts so themed fonts render everywhere.
-  loadCustomFonts(appSettings.fontsPath).catch(() => {})
   splashLabel.value = t('splash.project')
-  splashPercent.value = 68
+  splashPercent.value = 60
+  // Register any uploaded custom fonts in background without blocking board render.
+  loadCustomFonts(appSettings.fontsPath).catch(() => {})
   try {
     await bootstrapProject()
   } catch (e) {
     console.error('Failed to bootstrap project', e)
     appStore.setErrorActive(`${t('common.failedOpenProject')}\n\n${formatError(e)}`)
   }
-  // One-time: pull audio device/volume prefs out of the project into app-config.db.
-  await appSettings.migrateAudioFromProject(jsonStore.configFile?.settings)
   splashLabel.value = t('splash.theme')
-  splashPercent.value = 88
+  splashPercent.value = 90
   await applyPersistedTheme(jsonStore.configFile)
+  // One-time: pull audio device/volume prefs out of the project into app-config.db.
+  if (!appSettings.audioMigrated) {
+    void appSettings.migrateAudioFromProject(jsonStore.configFile?.settings)
+  }
   splashLabel.value = t('splash.ready')
   splashPercent.value = 100
-  setTimeout(() => { booting.value = false }, 280)
+  requestAnimationFrame(() => { booting.value = false })
 
   // Fetch the settings chunk once the board is up. Opening settings is then
   // instant, and first paint never waited for it.

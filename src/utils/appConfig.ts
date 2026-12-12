@@ -25,6 +25,8 @@ function toUrl(dbAbsPath: string): string {
   return 'sqlite:' + dbAbsPath.replace(/\\/g, '/')
 }
 
+const APP_CONFIG_SCHEMA_VERSION = 1
+
 /** Opens (and caches) the app-config database, initialising its schema. */
 export async function openAppConfigDb(dbAbsPath: string): Promise<Database> {
   if (db) return db
@@ -37,6 +39,10 @@ export async function openAppConfigDb(dbAbsPath: string): Promise<Database> {
 }
 
 async function initSchema(d: Database): Promise<void> {
+  try {
+    const ver = await d.select<{ user_version: number }[]>('PRAGMA user_version')
+    if (Number(ver?.[0]?.user_version ?? 0) >= APP_CONFIG_SCHEMA_VERSION) return
+  } catch { /* fall through to CREATE TABLE */ }
   await d.execute(`CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -46,6 +52,9 @@ async function initSchema(d: Database): Promise<void> {
     name TEXT,
     last_opened INTEGER
   )`)
+  try {
+    await d.execute(`PRAGMA user_version = ${APP_CONFIG_SCHEMA_VERSION}`)
+  } catch { /* ignore */ }
 }
 
 // ── Settings ──────────────────────────────────────────────────────────────────
@@ -61,6 +70,12 @@ export async function saveSetting(d: Database, key: string, value: string): Prom
     'INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT(key) DO UPDATE SET value = $2',
     [key, value]
   )
+}
+
+/** Upsert multiple app-config settings in parallel / minimal round-trips. */
+export async function saveSettingsBatch(d: Database, entries: [string, string][]): Promise<void> {
+  if (!entries.length) return
+  await Promise.all(entries.map(([key, value]) => saveSetting(d, key, value)))
 }
 
 // ── Recent projects ───────────────────────────────────────────────────────────

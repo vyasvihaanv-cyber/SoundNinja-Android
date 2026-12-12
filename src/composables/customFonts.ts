@@ -27,15 +27,21 @@ export async function loadCustomFonts(fontsPath: string): Promise<string[]> {
   } catch {
     return []
   }
-  const families: string[] = []
-  for (const f of files) {
-    const family = f.replace(/\.(ttf|otf)$/i, '')
-    try {
+  if (!files.length) return []
+  const results = await Promise.allSettled(
+    files.map(async (f) => {
+      const family = f.replace(/\.(ttf|otf)$/i, '')
       await registerFontFace(family, joinPath(fontsPath, f))
-      families.push(family)
-    } catch (e) {
-      console.warn('Failed to register font', f, e)
+      return family
+    }),
+  )
+  const families: string[] = []
+  results.forEach((res, idx) => {
+    if (res.status === 'fulfilled') {
+      families.push(res.value)
+    } else {
+      console.warn('Failed to register font', files[idx], res.reason)
     }
-  }
+  })
   return families
 }

@@ -139,3 +139,42 @@ test('WebSqlEngine handles project schema, ALTER TABLE, PRAGMA table_info, batch
   const blobs = engine.select<{ id: string }[]>(url, 'SELECT id FROM gif_blobs')
   assert.deepEqual(blobs, [{ id: 'g2' }])
 })
+
+test('WebSqlEngine supports PRAGMA user_version, WHERE IN, and fast bulk INSERT upsert', () => {
+  const engine = new WebSqlEngine({ persist: false })
+  const url = engine.load('sqlite:/web/projects/Perf/project.sninja')
+
+  assert.deepEqual(engine.select(url, 'PRAGMA user_version'), [{ user_version: 0 }])
+  engine.execute(url, 'PRAGMA user_version = 1')
+  assert.deepEqual(engine.select(url, 'PRAGMA user_version'), [{ user_version: 1 }])
+
+  engine.execute(url, 'CREATE TABLE IF NOT EXISTS gif_blobs (id TEXT PRIMARY KEY, mime TEXT, data TEXT, poster TEXT, byte_len INTEGER)')
+  const placeholders: string[] = []
+  const params: unknown[] = []
+  let p = 1
+  for (let i = 0; i < 200; i++) {
+    placeholders.push(`($${p++}, $${p++}, $${p++}, $${p++}, $${p++})`)
+    params.push(`g${i}`, 'image/gif', `d${i}`, null, i)
+  }
+  engine.execute(url, `INSERT INTO gif_blobs (id, mime, data, poster, byte_len) VALUES ${placeholders.join(', ')}`, params)
+
+  // Re-insert overlapping rows to verify O(1) conflict replacement
+  engine.execute(
+    url,
+    'INSERT INTO gif_blobs (id, mime, data, poster, byte_len) VALUES ($1, $2, $3, $4, $5), ($6, $7, $8, $9, $10)',
+    ['g5', 'image/webp', 'updated5', null, 99, 'g200', 'image/webp', 'new200', null, 200],
+  )
+
+  const count = engine.select<{ c: number }[]>(url, 'SELECT COUNT(*) AS c FROM gif_blobs')
+  assert.equal(count[0]!.c, 201)
+
+  const matched = engine.select<{ id: string; mime: string; data: string }[]>(
+    url,
+    'SELECT id, mime, data FROM gif_blobs WHERE id IN ($1, $2, $3)',
+    ['g5', 'g199', 'g200'],
+  )
+  assert.equal(matched.length, 3)
+  assert.equal(matched.find((r) => r.id === 'g5')?.data, 'updated5')
+  assert.equal(matched.find((r) => r.id === 'g200')?.data, 'new200')
+})
+

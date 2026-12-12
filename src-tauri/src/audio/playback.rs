@@ -35,18 +35,46 @@ pub fn set_output_volume(volume: f32) {
 
 // --- Duration query ---
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundDurationEntry {
+    pub path: String,
+    pub duration_secs: f64,
+}
+
 #[tauri::command(async)]
 pub fn get_sound_duration(sound_path: String) -> Result<f64, String> {
     probe_duration(&sound_path)
 }
 
-/// Track length from container metadata. Builds a decoder but never pulls
-/// samples through it, so this only parses headers.
+/// Batch duration probe parallelized on the rayon pool. Missing or undecodable
+/// files are omitted rather than failing the whole batch.
+#[tauri::command(async)]
+pub fn get_sound_durations(paths: Vec<String>) -> Vec<SoundDurationEntry> {
+    use rayon::prelude::*;
+    paths
+        .into_par_iter()
+        .filter_map(|path| {
+            let duration_secs = probe_duration(&path).ok()?;
+            if duration_secs > 0.0 {
+                Some(SoundDurationEntry {
+                    path,
+                    duration_secs,
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Track length from container metadata. Builds a decoder over a header-only
+/// cursor without pulling samples or warming the full file into RAM.
 fn probe_duration(sound_path: &str) -> Result<f64, String> {
     if let Some(secs) = super::cache::cached_duration(sound_path) {
         return Ok(secs);
     }
-    let cursor = super::cache::open_cursor(sound_path)?;
+    let cursor = super::cache::open_cursor_no_warm(sound_path)?;
     let decoder = rodio::Decoder::new(cursor).map_err(|e| e.to_string())?;
     let secs = decoder.total_duration().map(|d| d.as_secs_f64()).unwrap_or(0.0);
     if secs > 0.0 {

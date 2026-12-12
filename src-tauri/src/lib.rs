@@ -254,6 +254,7 @@ pub fn run() {
             audio::devices::get_loopback_devices,
             audio::playback::play_sound,
             audio::playback::get_sound_duration,
+            audio::playback::get_sound_durations,
             audio::playback::pause_sound,
             audio::playback::resume_sound,
             audio::playback::pause_all,

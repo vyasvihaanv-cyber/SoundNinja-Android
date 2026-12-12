@@ -29,7 +29,7 @@
         </select>
       </li>
       <li
-        v-for="file in review.files"
+        v-for="file in visibleFiles"
         :key="'file:' + file.path"
         class="ui-listitem import-review-row flex_c flex_space_between gap1"
       >
@@ -49,6 +49,11 @@
             {{ tab.name }}
           </option>
         </select>
+      </li>
+      <li v-if="hiddenFileCount > 0" class="ui-listitem import-review-row flex_c flex_space_between gap1">
+        <UIButton @click="showAllFiles = true">
+          {{ $t('importReview.showAllFiles', { count: hiddenFileCount }) }}
+        </UIButton>
       </li>
     </ul>
 
@@ -85,6 +90,8 @@
 import { NEW_TAB_DEST, audioDisplayName, folderAudioCount, folderGroups } from '~/utils/importReview'
 import { pickFoldersAndPresent } from '~/utils/importDrop'
 
+const INITIAL_VISIBLE_FILES = 60
+
 const { t } = useI18n()
 const appStore = useAppStore()
 const jsonStore = useJsonHandelingStore()
@@ -95,6 +102,20 @@ const showFileSelects = computed(() => namedTabs.value.length > 0)
 const showApplyAll = computed(() =>
   showFileSelects.value && (review.value?.files.length ?? 0) > 0,
 )
+
+const showAllFiles = ref(false)
+watch(review, () => { showAllFiles.value = false })
+
+const visibleFiles = computed(() => {
+  const files = review.value?.files ?? []
+  if (showAllFiles.value || files.length <= INITIAL_VISIBLE_FILES) return files
+  return files.slice(0, INITIAL_VISIBLE_FILES)
+})
+
+const hiddenFileCount = computed(() => {
+  const total = review.value?.files.length ?? 0
+  return showAllFiles.value ? 0 : Math.max(0, total - INITIAL_VISIBLE_FILES)
+})
 
 const applyAllTab = ref(appStore.currentTab || 'All')
 

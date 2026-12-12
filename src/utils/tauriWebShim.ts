@@ -400,6 +400,7 @@ export function installTauriWebShim(): void {
         sql.execute(dbUrl, 'INSERT INTO sound_tabs (sound_path, tab, tab_index) VALUES ($1, $2, $3)', [s.path, tab, idx])
       }
     })
+    sql.execute(dbUrl, 'PRAGMA user_version = 1')
 
     try {
       if (typeof localStorage !== 'undefined') localStorage.setItem(DEMO_SEED_KEY, '1')
@@ -843,6 +844,13 @@ export function installTauriWebShim(): void {
     if (cmd === 'get_sound_duration') {
       const p = String(args.soundPath || '')
       return DEMO_BY_PATH.get(p)?.durationSecs ?? binaryFiles.get(p)?.durationSecs ?? 1.2
+    }
+    if (cmd === 'get_sound_durations') {
+      const paths = Array.isArray(args.paths) ? (args.paths as string[]) : []
+      return paths.map((p) => ({
+        path: p,
+        durationSecs: DEMO_BY_PATH.get(p)?.durationSecs ?? binaryFiles.get(p)?.durationSecs ?? 1.2,
+      }))
     }
     if (cmd === 'get_file_waveform_peaks' || cmd === 'get_waveform_peaks') {
       const p = String(args.path || args.soundPath || 'wave')

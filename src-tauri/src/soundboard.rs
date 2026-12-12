@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -26,12 +26,22 @@ pub struct TransferProgress {
     pub total: u32,
 }
 
-fn emit_progress(app: &AppHandle, event: &str, current: u32, total: u32) {
+fn emit_progress_if_changed(
+    app: &AppHandle,
+    event: &str,
+    current: u32,
+    total: u32,
+    last_percent: &mut Option<u32>,
+) {
     let percent = if total == 0 {
         100
     } else {
         ((current as u64 * 100) / total as u64) as u32
     };
+    if *last_percent == Some(percent) && current < total {
+        return;
+    }
+    *last_percent = Some(percent);
     let _ = app.emit(
         event,
         TransferProgress {
@@ -42,6 +52,33 @@ fn emit_progress(app: &AppHandle, event: &str, current: u32, total: u32) {
     );
 }
 
+/// Media formats that are already compressed gain ~0% from Deflate while paying
+/// heavy CPU cost on export and import. Store them directly; Deflate only
+/// uncompressed audio (WAV/AIFF) and SQLite/text files.
+fn is_already_compressed(rel: &str) -> bool {
+    let ext = Path::new(rel)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "mp3"
+            | "ogg"
+            | "oga"
+            | "opus"
+            | "flac"
+            | "m4a"
+            | "aac"
+            | "wma"
+            | "gif"
+            | "webp"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "zip"
+    )
+}
+
 pub(crate) fn sanitize_zip_rel(rel: &str) -> Result<String, String> {
     let norm = rel.replace('\\', "/");
     if norm.starts_with('/') || norm.contains("..") {
@@ -50,16 +87,12 @@ pub(crate) fn sanitize_zip_rel(rel: &str) -> Result<String, String> {
     Ok(norm)
 }
 
-fn safe_extract_path(dest: &Path, rel: &str) -> Result<PathBuf, String> {
+fn safe_extract_path(dest: &Path, dest_norm: &Path, rel: &str) -> Result<PathBuf, String> {
     let rel = sanitize_zip_rel(rel)?;
     let out = dest.join(Path::new(&rel));
-    let dest_abs = dest
-        .canonicalize()
-        .unwrap_or_else(|_| dest.to_path_buf());
     // Parent may not exist yet — compare prefix after normalizing.
     let out_norm = out.components().collect::<PathBuf>();
-    let dest_norm = dest_abs.components().collect::<PathBuf>();
-    if !out_norm.starts_with(&dest_norm) && !out.starts_with(dest) {
+    if !out_norm.starts_with(dest_norm) && !out.starts_with(dest) {
         return Err("zip path escapes destination".into());
     }
     Ok(out)
@@ -99,25 +132,42 @@ fn export_soundboard_zip_blocking(
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let file = File::create(&zip_path).map_err(|e| e.to_string())?;
-    let mut zip = ZipWriter::new(file);
-    let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut zip = ZipWriter::new(BufWriter::with_capacity(256 * 1024, file));
+    let opts_deflate = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let opts_stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let total = entries.len() as u32;
-    emit_progress(&app, "soundboard_export_progress", 0, total.max(1));
+    let total_max = total.max(1);
+    let mut last_percent = None;
+    emit_progress_if_changed(&app, "soundboard_export_progress", 0, total_max, &mut last_percent);
 
     for (i, entry) in entries.iter().enumerate() {
         let dest = sanitize_zip_rel(&entry.dest_rel)?;
-        let mut src = File::open(&entry.src).map_err(|e| format!("{}: {e}", entry.src))?;
-        let mut buf = Vec::new();
-        src.read_to_end(&mut buf)
-            .map_err(|e| format!("{}: {e}", entry.src))?;
-        zip.start_file(&dest, opts)
-            .map_err(|e| e.to_string())?;
-        zip.write_all(&buf).map_err(|e| e.to_string())?;
-        emit_progress(&app, "soundboard_export_progress", (i + 1) as u32, total.max(1));
+        let src_file = File::open(&entry.src).map_err(|e| format!("{}: {e}", entry.src))?;
+        let mut src = BufReader::with_capacity(128 * 1024, src_file);
+        let opts = if is_already_compressed(&dest) {
+            opts_stored
+        } else {
+            opts_deflate
+        };
+        zip.start_file(&dest, opts).map_err(|e| e.to_string())?;
+        std::io::copy(&mut src, &mut zip).map_err(|e| format!("{}: {e}", entry.src))?;
+        emit_progress_if_changed(
+            &app,
+            "soundboard_export_progress",
+            (i + 1) as u32,
+            total_max,
+            &mut last_percent,
+        );
     }
 
     zip.finish().map_err(|e| e.to_string())?;
-    emit_progress(&app, "soundboard_export_progress", total.max(1), total.max(1));
+    emit_progress_if_changed(
+        &app,
+        "soundboard_export_progress",
+        total_max,
+        total_max,
+        &mut last_percent,
+    );
     Ok(())
 }
 
@@ -137,43 +187,49 @@ fn import_soundboard_zip_blocking(
 ) -> Result<String, String> {
     let dest = PathBuf::from(&dest_dir);
     fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
-    let file = File::open(&zip_path).map_err(|e| e.to_string())?;
-    let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let dest_abs = dest.canonicalize().unwrap_or_else(|_| dest.to_path_buf());
+    let dest_norm = dest_abs.components().collect::<PathBuf>();
 
-    let mut has_project = false;
-    for i in 0..archive.len() {
-        let name = archive
-            .by_index(i)
-            .map_err(|e| e.to_string())?
-            .name()
-            .replace('\\', "/");
-        if name == "project.sninja" || name.ends_with("/project.sninja") {
-            has_project = true;
-            break;
-        }
-    }
+    let file = File::open(&zip_path).map_err(|e| e.to_string())?;
+    let mut archive =
+        ZipArchive::new(BufReader::with_capacity(256 * 1024, file)).map_err(|e| e.to_string())?;
+
+    let has_project = archive.file_names().any(|raw| {
+        let name = raw.replace('\\', "/");
+        name == "project.sninja" || name.ends_with("/project.sninja")
+    });
     if !has_project {
         return Err("ZIP is missing project.sninja".into());
     }
 
     let total = archive.len() as u32;
-    emit_progress(&app, "soundboard_import_progress", 0, total.max(1));
+    let total_max = total.max(1);
+    let mut last_percent = None;
+    emit_progress_if_changed(&app, "soundboard_import_progress", 0, total_max, &mut last_percent);
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
         let name = entry.name().replace('\\', "/");
         if name.ends_with('/') {
-            let dir = safe_extract_path(&dest, name.trim_end_matches('/'))?;
+            let dir = safe_extract_path(&dest, &dest_norm, name.trim_end_matches('/'))?;
             fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         } else {
-            let out = safe_extract_path(&dest, &name)?;
+            let out = safe_extract_path(&dest, &dest_norm, &name)?;
             if let Some(parent) = out.parent() {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            let mut outfile = File::create(&out).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut outfile).map_err(|e| e.to_string())?;
+            let outfile = File::create(&out).map_err(|e| e.to_string())?;
+            let mut writer = BufWriter::with_capacity(128 * 1024, outfile);
+            std::io::copy(&mut entry, &mut writer).map_err(|e| e.to_string())?;
+            std::io::Write::flush(&mut writer).map_err(|e| e.to_string())?;
         }
-        emit_progress(&app, "soundboard_import_progress", (i + 1) as u32, total.max(1));
+        emit_progress_if_changed(
+            &app,
+            "soundboard_import_progress",
+            (i + 1) as u32,
+            total_max,
+            &mut last_percent,
+        );
     }
 
     let db = dest.join("project.sninja");

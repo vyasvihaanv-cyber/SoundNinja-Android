@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { mapWithConcurrency } from '~/utils/asyncBatch'
 
 export function isUriPath(pathOrUri: string): boolean {
   return /^(content|file):\/\//i.test(String(pathOrUri || '').trim())
@@ -31,12 +32,9 @@ export async function stageUrisToLocal(
   destDir: string,
   fallbackName?: string,
 ): Promise<string[]> {
-  const out: string[] = []
-  for (const p of paths) {
-    if (!p) continue
-    out.push(await stageUriToLocal(p, destDir, fallbackName))
-  }
-  return out
+  const valid = paths.filter(Boolean)
+  if (!valid.length) return []
+  return mapWithConcurrency(valid, 6, (p) => stageUriToLocal(p, destDir, fallbackName))
 }
 
 /**

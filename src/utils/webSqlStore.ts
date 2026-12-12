@@ -12,6 +12,7 @@ export interface SqlTable {
 
 export interface SqlDatabase {
   tables: Record<string, SqlTable>
+  userVersion?: number
 }
 
 const STORAGE_PREFIX = 'sn:web-sql:'
@@ -82,21 +83,29 @@ function compareValues(a: unknown, b: unknown): number {
 export class WebSqlEngine {
   private dbs = new Map<string, SqlDatabase>()
   private persist: boolean
+  private dirtyKeys = new Set<string>()
+  private flushScheduled = false
 
   constructor(options?: { persist?: boolean }) {
     this.persist = options?.persist ?? (typeof localStorage !== 'undefined')
+    if (this.persist && typeof window !== 'undefined') {
+      const onUnload = () => this.flush()
+      window.addEventListener('pagehide', onUnload)
+      window.addEventListener('beforeunload', onUnload)
+    }
   }
 
   load(dbUrl: string): string {
     const key = normalizeDbKey(dbUrl)
     if (!this.dbs.has(key)) {
       const restored = this.readFromStorage(key)
-      this.dbs.set(key, restored ?? { tables: {} })
+      this.dbs.set(key, restored ?? { tables: {}, userVersion: 0 })
     }
     return dbUrl
   }
 
   close(_dbUrl?: string): boolean {
+    this.flush()
     return true
   }
 
@@ -120,13 +129,14 @@ export class WebSqlEngine {
     if (!src) return false
     const cloned: SqlDatabase = JSON.parse(JSON.stringify(src))
     this.dbs.set(dstKey, cloned)
-    this.writeToStorage(dstKey, cloned)
+    this.scheduleWrite(dstKey)
     return true
   }
 
   deleteDatabase(dbUrl: string): void {
     const key = normalizeDbKey(dbUrl)
     this.dbs.delete(key)
+    this.dirtyKeys.delete(key)
     if (this.persist && typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem(STORAGE_PREFIX + key)
@@ -136,11 +146,28 @@ export class WebSqlEngine {
     }
   }
 
+  /** Flush any pending coalesced writes to localStorage immediately. */
+  flush(): void {
+    this.flushScheduled = false
+    if (!this.persist || typeof localStorage === 'undefined' || !this.dirtyKeys.size) return
+    const keys = [...this.dirtyKeys]
+    this.dirtyKeys.clear()
+    for (const key of keys) {
+      const db = this.dbs.get(key)
+      if (!db) continue
+      try {
+        localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(db))
+      } catch {
+        /* storage quota exceeded or private browsing */
+      }
+    }
+  }
+
   private getDb(dbUrl: string): SqlDatabase {
     const key = normalizeDbKey(dbUrl)
     let db = this.dbs.get(key)
     if (!db) {
-      db = this.readFromStorage(key) ?? { tables: {} }
+      db = this.readFromStorage(key) ?? { tables: {}, userVersion: 0 }
       this.dbs.set(key, db)
     }
     return db
@@ -159,13 +186,16 @@ export class WebSqlEngine {
     }
   }
 
-  private writeToStorage(key: string, db: SqlDatabase): void {
+  private scheduleWrite(key: string): void {
     if (!this.persist || typeof localStorage === 'undefined') return
-    try {
-      localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(db))
-    } catch {
-      /* storage quota exceeded or private browsing */
-    }
+    this.dirtyKeys.add(key)
+    if (this.flushScheduled) return
+    this.flushScheduled = true
+    queueMicrotask(() => this.flush())
+  }
+
+  private writeToStorage(key: string, _db: SqlDatabase): void {
+    this.scheduleWrite(key)
   }
 
   execute(dbUrl: string, rawQuery: string, values: unknown[] = []): [number, number] {
@@ -174,6 +204,11 @@ export class WebSqlEngine {
     const q = rawQuery.replace(/\s+/g, ' ').trim()
 
     if (/^PRAGMA\b/i.test(q)) {
+      const verSet = /^PRAGMA\s+user_version\s*=\s*(\d+)$/i.exec(q)
+      if (verSet) {
+        db.userVersion = Number(verSet[1]) || 0
+        this.writeToStorage(key, db)
+      }
       return [0, 0]
     }
 
@@ -326,6 +361,10 @@ export class WebSqlEngine {
       }
 
       let affected = 0
+      const conflictIndex = conflictCol && tuples.length > 1
+        ? new Map<unknown, number>(table.rows.map((r, idx) => [r[conflictCol], idx]))
+        : null
+
       for (const tuple of tuples) {
         const rawVals = splitTopLevelCsv(tuple)
         const record: Record<string, unknown> = {}
@@ -334,9 +373,15 @@ export class WebSqlEngine {
           record[col] = i < rawVals.length ? resolveTokenValue(rawVals[i]!, values) : null
         })
 
-        const existingIdx = conflictCol
-          ? table.rows.findIndex((r) => r[conflictCol] === record[conflictCol])
-          : -1
+        let existingIdx = -1
+        if (conflictCol) {
+          if (conflictIndex) {
+            const found = conflictIndex.get(record[conflictCol])
+            existingIdx = found !== undefined ? found : -1
+          } else {
+            existingIdx = table.rows.findIndex((r) => r[conflictCol] === record[conflictCol])
+          }
+        }
 
         if (existingIdx >= 0) {
           if (/^NOTHING$/i.test(conflictAction)) {
@@ -356,7 +401,11 @@ export class WebSqlEngine {
             affected++
           }
         } else {
+          const newIdx = table.rows.length
           table.rows.push(record)
+          if (conflictIndex && conflictCol) {
+            conflictIndex.set(record[conflictCol], newIdx)
+          }
           affected++
         }
       }
@@ -370,6 +419,11 @@ export class WebSqlEngine {
   select<T = Record<string, unknown>[]>(dbUrl: string, rawQuery: string, values: unknown[] = []): T {
     const db = this.getDb(dbUrl)
     const q = rawQuery.replace(/\s+/g, ' ').trim()
+
+    // PRAGMA user_version
+    if (/^PRAGMA\s+user_version$/i.test(q)) {
+      return [{ user_version: db.userVersion ?? 0 }] as unknown as T
+    }
 
     // PRAGMA table_info(table)
     const pragmaMatch = /^PRAGMA\s+table_info\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)$/i.exec(q)
@@ -386,7 +440,7 @@ export class WebSqlEngine {
       return [{ [alias]: table?.rows.length ?? 0 }] as unknown as T
     }
 
-    // SELECT cols FROM table [WHERE col = $1] [ORDER BY col ASC|DESC] [LIMIT $1]
+    // SELECT cols FROM table [WHERE col = $1 | col IN (...)] [ORDER BY col ASC|DESC] [LIMIT $1]
     const selectMatch = /^SELECT\s+(.+?)\s+FROM\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s+WHERE\s+(.+?))?(?:\s+ORDER\s+BY\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s+(ASC|DESC))?)?(?:\s+LIMIT\s+(\$\d+|\d+))?$/i.exec(q)
     if (!selectMatch) return [] as unknown as T
 
@@ -403,6 +457,15 @@ export class WebSqlEngine {
         const col = eqMatch[1]!
         const target = resolveTokenValue(eqMatch[2]!, values)
         rows = rows.filter((r) => r[col] === target)
+      } else {
+        const inMatch = /^([a-zA-Z_][a-zA-Z0-9_]*)\s+IN\s*\(([^)]+)\)$/i.exec(where)
+        if (inMatch) {
+          const col = inMatch[1]!
+          const targets = new Set(
+            splitTopLevelCsv(inMatch[2]!).map((tok) => resolveTokenValue(tok, values)),
+          )
+          rows = rows.filter((r) => targets.has(r[col]))
+        }
       }
     }
 

@@ -405,7 +405,8 @@
     "fileCount": "{count} archivos",
     "groupCount": "{count} grupos",
     "skipped": "{count} elementos omitidos",
-    "nothingToImport": "No hay archivos de audio nuevos para importar."
+    "nothingToImport": "No hay archivos de audio nuevos para importar.",
+    "showAllFiles": "Mostrar {count} archivos más"
   },
   "titlebar": {
     "minimize": "Minimizar",

@@ -6,10 +6,11 @@
 //! filesystem scope — so the UI can read/write theme CSS, list fonts and copy
 //! font files regardless of where the data folders were relocated.
 
-use std::fs;
-use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use rayon::prelude::*;
 use serde::Serialize;
+use std::collections::VecDeque;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 #[tauri::command(async)]
 pub fn read_text_file_abs(path: String) -> Result<String, String> {
@@ -241,14 +242,29 @@ fn normalize_import_path(raw: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Follows symlinks/reparse points. `file_type()` on the DirEntry itself
-/// reports OneDrive placeholders and junctions as neither file nor dir.
-fn meta_is_file(path: &Path) -> bool {
-    fs::metadata(path).map(|m| m.is_file()).unwrap_or(false)
+/// Fast entry classification: uses `DirEntry::file_type()` directly (zero extra
+/// `stat` syscalls on regular files/dirs) and falls back to `fs::metadata` only
+/// for symlinks or reparse points (OneDrive placeholders, junctions).
+enum EntryKind {
+    File,
+    Dir,
+    Other,
 }
 
-fn meta_is_dir(path: &Path) -> bool {
-    fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false)
+fn classify_dir_entry(entry: &fs::DirEntry, path: &Path) -> EntryKind {
+    if let Ok(ft) = entry.file_type() {
+        if ft.is_file() {
+            return EntryKind::File;
+        }
+        if ft.is_dir() {
+            return EntryKind::Dir;
+        }
+    }
+    match fs::metadata(path) {
+        Ok(m) if m.is_file() => EntryKind::File,
+        Ok(m) if m.is_dir() => EntryKind::Dir,
+        _ => EntryKind::Other,
+    }
 }
 
 fn file_name_string(path: &Path) -> String {
@@ -278,12 +294,14 @@ fn collect_audio_recursive(dir: &Path, exts: &[String]) -> Result<Vec<ImportAudi
         for entry_res in entries {
             let entry = entry_res.map_err(|e| read_error(&current, e))?;
             let path = entry.path();
-            if meta_is_file(&path) {
-                if matches_ext(&path, exts) {
-                    out.push(to_audio(&path));
+            match classify_dir_entry(&entry, &path) {
+                EntryKind::File => {
+                    if matches_ext(&path, exts) {
+                        out.push(to_audio(&path));
+                    }
                 }
-            } else if meta_is_dir(&path) {
-                subdirs.push(path);
+                EntryKind::Dir => subdirs.push(path),
+                EntryKind::Other => {}
             }
         }
         subdirs.sort();
@@ -300,29 +318,52 @@ fn scan_folder(dir: &Path, exts: &[String]) -> Result<Option<ImportFolder>, Stri
     for entry_res in entries {
         let entry = entry_res.map_err(|e| read_error(dir, e))?;
         let path = entry.path();
-        if meta_is_file(&path) {
-            if matches_ext(&path, exts) {
-                root_audio.push(to_audio(&path));
+        match classify_dir_entry(&entry, &path) {
+            EntryKind::File => {
+                if matches_ext(&path, exts) {
+                    root_audio.push(to_audio(&path));
+                }
             }
-        } else if meta_is_dir(&path) {
-            subdirs.push(path);
+            EntryKind::Dir => subdirs.push(path),
+            EntryKind::Other => {}
         }
     }
     root_audio.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
     subdirs.sort();
 
-    let mut groups = Vec::new();
-    for sub in subdirs {
-        let audio = collect_audio_recursive(&sub, exts)?;
-        if audio.is_empty() {
-            continue;
-        }
-        groups.push(ImportFolderGroup {
-            name: file_name_string(&sub),
-            path: sub.to_string_lossy().into_owned(),
-            audio,
-        });
-    }
+    // Scan immediate subfolders in parallel while preserving sorted order.
+    let group_results: Result<Vec<Option<ImportFolderGroup>>, String> = if subdirs.len() > 1 {
+        subdirs
+            .par_iter()
+            .map(|sub| {
+                let audio = collect_audio_recursive(sub, exts)?;
+                if audio.is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(ImportFolderGroup {
+                    name: file_name_string(sub),
+                    path: sub.to_string_lossy().into_owned(),
+                    audio,
+                }))
+            })
+            .collect()
+    } else {
+        subdirs
+            .iter()
+            .map(|sub| {
+                let audio = collect_audio_recursive(sub, exts)?;
+                if audio.is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(ImportFolderGroup {
+                    name: file_name_string(sub),
+                    path: sub.to_string_lossy().into_owned(),
+                    audio,
+                }))
+            })
+            .collect()
+    };
+    let groups: Vec<ImportFolderGroup> = group_results?.into_iter().flatten().collect();
 
     if root_audio.is_empty() && groups.is_empty() {
         return Ok(None);
@@ -379,7 +420,11 @@ pub fn inspect_import_drop(
 
 #[tauri::command(async)]
 pub fn paths_exist_abs(paths: Vec<String>) -> Vec<bool> {
-    paths.into_iter().map(|p| Path::new(&p).exists()).collect()
+    if paths.len() >= 32 {
+        paths.par_iter().map(|p| Path::new(p).exists()).collect()
+    } else {
+        paths.iter().map(|p| Path::new(p).exists()).collect()
+    }
 }
 
 #[derive(Serialize)]
@@ -389,22 +434,26 @@ pub struct SoundFileMeta {
     pub mtime: u64,
 }
 
+fn stat_sound_meta(path: String) -> Option<SoundFileMeta> {
+    let meta = fs::metadata(&path).ok()?;
+    let size = meta.len();
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    Some(SoundFileMeta { path, size, mtime })
+}
+
 /// Cheap `stat` for board sort (size + mtime). Missing files are omitted.
 #[tauri::command(async)]
 pub fn get_sound_file_meta(paths: Vec<String>) -> Vec<SoundFileMeta> {
-    let mut out = Vec::with_capacity(paths.len());
-    for path in paths {
-        let Ok(meta) = fs::metadata(&path) else { continue };
-        let size = meta.len();
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        out.push(SoundFileMeta { path, size, mtime });
+    if paths.len() >= 32 {
+        paths.into_par_iter().filter_map(stat_sound_meta).collect()
+    } else {
+        paths.into_iter().filter_map(stat_sound_meta).collect()
     }
-    out
 }
 
 #[derive(Serialize)]

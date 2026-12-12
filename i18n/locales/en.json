@@ -405,7 +405,8 @@
     "fileCount": "{count} files",
     "groupCount": "{count} groups",
     "skipped": "{count} items skipped",
-    "nothingToImport": "No new audio files to import."
+    "nothingToImport": "No new audio files to import.",
+    "showAllFiles": "Show {count} more files"
   },
   "titlebar": {
     "minimize": "Minimize",

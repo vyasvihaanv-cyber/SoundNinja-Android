@@ -405,7 +405,8 @@
     "fileCount": "{count} 个文件",
     "groupCount": "{count} 个分组",
     "skipped": "已跳过 {count} 项",
-    "nothingToImport": "没有可导入的新音频文件。"
+    "nothingToImport": "没有可导入的新音频文件。",
+    "showAllFiles": "显示其余 {count} 个文件"
   },
   "titlebar": {
     "minimize": "最小化",

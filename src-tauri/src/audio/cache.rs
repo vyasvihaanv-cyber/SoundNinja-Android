@@ -202,6 +202,16 @@ pub fn open_cursor(path: &str) -> Result<AudioCursor, String> {
     Ok(AudioCursor::Disk(BufReader::with_capacity(64 * 1024, file)))
 }
 
+/// Lightweight cursor for header-only probes (e.g. duration reads on import).
+/// Uses memory cache when already present but never spawns a background full-file read.
+pub fn open_cursor_no_warm(path: &str) -> Result<AudioCursor, String> {
+    if let Some(data) = peek_bytes(path) {
+        return Ok(AudioCursor::Mem(Cursor::new(data)));
+    }
+    let file = File::open(path).map_err(|e| format!("Failed to open '{}': {}", path, e))?;
+    Ok(AudioCursor::Disk(BufReader::with_capacity(16 * 1024, file)))
+}
+
 pub fn evict_idle(keep: &[String]) {
     let set: HashSet<String> = keep.iter().cloned().collect();
     if let Ok(mut cache) = sound_cache().lock() {
@@ -267,7 +277,7 @@ pub fn cached_duration(path: &str) -> Option<f64> {
 
 pub fn store_duration(path: &str, secs: f64) {
     if let (Some((mtime, size)), Ok(mut guard)) = (file_stamp(path), duration_cache().lock()) {
-        if guard.len() > 256 {
+        if guard.len() > 4096 {
             guard.clear();
         }
         guard.insert(path.to_string(), (mtime, size, secs));

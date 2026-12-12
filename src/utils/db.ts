@@ -388,7 +388,15 @@ export async function withProjectDb<T>(
   })
 }
 
+const PROJECT_SCHEMA_VERSION = 1
+
 async function initSchema(d: Database): Promise<void> {
+  // Fast path: existing up-to-date project DB skips all 22 DDL/ALTER round-trips.
+  try {
+    const ver = await d.select<{ user_version: number }[]>('PRAGMA user_version')
+    if (Number(ver?.[0]?.user_version ?? 0) >= PROJECT_SCHEMA_VERSION) return
+  } catch { /* proceed with full schema check */ }
+
   await d.execute(`CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -396,7 +404,8 @@ async function initSchema(d: Database): Promise<void> {
   await d.execute(`CREATE TABLE IF NOT EXISTS tabs (
     name TEXT PRIMARY KEY,
     color TEXT,
-    position INTEGER
+    position INTEGER,
+    button_align TEXT
   )`)
   await d.execute(`CREATE TABLE IF NOT EXISTS sounds (
     path TEXT PRIMARY KEY,
@@ -405,7 +414,14 @@ async function initSchema(d: Database): Promise<void> {
     color TEXT,
     global_index INTEGER,
     active INTEGER,
-    sound_id TEXT
+    sound_id TEXT,
+    gif_id TEXT,
+    gif_pos_x REAL,
+    gif_pos_y REAL,
+    added_at INTEGER,
+    file_size INTEGER,
+    duration_secs REAL,
+    looping INTEGER
   )`)
   await d.execute(`CREATE TABLE IF NOT EXISTS sound_tabs (
     sound_path TEXT,
@@ -415,7 +431,12 @@ async function initSchema(d: Database): Promise<void> {
   await d.execute(`CREATE TABLE IF NOT EXISTS separators (
     id TEXT PRIMARY KEY,
     tab TEXT,
-    position INTEGER
+    position INTEGER,
+    name TEXT,
+    border_color TEXT,
+    name_color TEXT,
+    bg_color TEXT,
+    button_align TEXT
   )`)
   // Bytes live here, not in Pinia. saveConfig must never DELETE this table.
   await d.execute(`CREATE TABLE IF NOT EXISTS gif_blobs (
@@ -425,20 +446,6 @@ async function initSchema(d: Database): Promise<void> {
     poster TEXT,
     byte_len INTEGER
   )`)
-  await addColumnIfMissing(d, 'sounds', 'gif_id', 'TEXT')
-  await addColumnIfMissing(d, 'sounds', 'gif_pos_x', 'REAL')
-  await addColumnIfMissing(d, 'sounds', 'gif_pos_y', 'REAL')
-  await addColumnIfMissing(d, 'separators', 'name', 'TEXT')
-  await addColumnIfMissing(d, 'separators', 'border_color', 'TEXT')
-  await addColumnIfMissing(d, 'separators', 'name_color', 'TEXT')
-  await addColumnIfMissing(d, 'separators', 'bg_color', 'TEXT')
-  await addColumnIfMissing(d, 'separators', 'button_align', 'TEXT')
-  await addColumnIfMissing(d, 'tabs', 'button_align', 'TEXT')
-  await addColumnIfMissing(d, 'sounds', 'sound_id', 'TEXT')
-  await addColumnIfMissing(d, 'sounds', 'added_at', 'INTEGER')
-  await addColumnIfMissing(d, 'sounds', 'file_size', 'INTEGER')
-  await addColumnIfMissing(d, 'sounds', 'duration_secs', 'REAL')
-  await addColumnIfMissing(d, 'sounds', 'looping', 'INTEGER')
   await d.execute(`CREATE TABLE IF NOT EXISTS tags (
     id TEXT PRIMARY KEY,
     name TEXT,
@@ -448,6 +455,38 @@ async function initSchema(d: Database): Promise<void> {
     sound_path TEXT,
     tag_id TEXT
   )`)
+
+  // Probe existing columns in parallel so we only ALTER columns that are actually missing
+  // (avoids 14 throwing ALTER TABLE IPC calls on upgraded DBs).
+  const [soundCols, sepCols, tabCols] = await Promise.all([
+    tableColumns(d, 'sounds'),
+    tableColumns(d, 'separators'),
+    tableColumns(d, 'tabs'),
+  ])
+  const migrations: [string, string, string, Set<string>][] = [
+    ['sounds', 'gif_id', 'TEXT', soundCols],
+    ['sounds', 'gif_pos_x', 'REAL', soundCols],
+    ['sounds', 'gif_pos_y', 'REAL', soundCols],
+    ['sounds', 'sound_id', 'TEXT', soundCols],
+    ['sounds', 'added_at', 'INTEGER', soundCols],
+    ['sounds', 'file_size', 'INTEGER', soundCols],
+    ['sounds', 'duration_secs', 'REAL', soundCols],
+    ['sounds', 'looping', 'INTEGER', soundCols],
+    ['separators', 'name', 'TEXT', sepCols],
+    ['separators', 'border_color', 'TEXT', sepCols],
+    ['separators', 'name_color', 'TEXT', sepCols],
+    ['separators', 'bg_color', 'TEXT', sepCols],
+    ['separators', 'button_align', 'TEXT', sepCols],
+    ['tabs', 'button_align', 'TEXT', tabCols],
+  ]
+  for (const [table, col, sqlType, existing] of migrations) {
+    if (!existing.has(col)) {
+      await addColumnIfMissing(d, table, col, sqlType)
+    }
+  }
+  try {
+    await d.execute(`PRAGMA user_version = ${PROJECT_SCHEMA_VERSION}`)
+  } catch { /* ignore */ }
 }
 
 async function addColumnIfMissing(
@@ -489,6 +528,14 @@ async function loadSoundRows(d: Database): Promise<{
   duration_secs?: number | null
   looping?: number | null
 }[]> {
+  // Fast path: initSchema guarantees all columns on current schema projects.
+  try {
+    return await d.select(
+      'SELECT path, sound_id, name, volume, color, global_index, active, gif_id, gif_pos_x, gif_pos_y, added_at, file_size, duration_secs, looping FROM sounds ORDER BY global_index ASC',
+    )
+  } catch {
+    /* fallback to dynamic column projection for unmigrated DBs */
+  }
   const cols = await tableColumns(d, 'sounds')
   const idSql = cols.has('sound_id')
     ? 'sound_id'
@@ -542,10 +589,35 @@ export async function persistSoundIds(d: Database, files: SoundFile[]): Promise<
 
 // ── Load ──────────────────────────────────────────────────────────────────────
 export async function loadConfig(d: Database): Promise<ProjectConfig> {
+  // Run independent read queries concurrently to collapse IPC round-trip latency.
+  const [sRows, tabRows, soundRows, tabLinks, sepRows, tagRows, soundTagRows] = await Promise.all([
+    d.select<{ key: string; value: string }[]>('SELECT key, value FROM settings'),
+    d.select<{ name: string; color: string | null; position: number; button_align: string | null }[]>(
+      'SELECT name, color, position, button_align FROM tabs ORDER BY position ASC',
+    ),
+    loadSoundRows(d),
+    d.select<{ sound_path: string; tab: string; tab_index: number }[]>(
+      'SELECT sound_path, tab, tab_index FROM sound_tabs',
+    ),
+    d.select<
+      {
+        id: string
+        tab: string
+        position: number
+        name: string | null
+        border_color: string | null
+        name_color: string | null
+        bg_color: string | null
+        button_align: string | null
+      }[]
+    >(
+      'SELECT id, tab, position, name, border_color, name_color, bg_color, button_align FROM separators ORDER BY position ASC',
+    ),
+    d.select<{ id: string; name: string; color: string }[]>('SELECT id, name, color FROM tags').catch(() => []),
+    d.select<{ sound_path: string; tag_id: string }[]>('SELECT sound_path, tag_id FROM sound_tags').catch(() => []),
+  ])
+
   const settings = defaultSettings()
-  const sRows = await d.select<{ key: string; value: string }[]>(
-    'SELECT key, value FROM settings'
-  )
   for (const { key, value } of sRows) {
     switch (key) {
       case 'theme': settings.theme = value; break
@@ -620,9 +692,6 @@ export async function loadConfig(d: Database): Promise<ProjectConfig> {
     settings.bg2 = resolveThemeTokens(settings as unknown as Record<string, unknown>).bg2
   }
 
-  const tabRows = await d.select<
-    { name: string; color: string | null; position: number; button_align: string | null }[]
-  >('SELECT name, color, position, button_align FROM tabs ORDER BY position ASC')
   const tabList: TabEntry[] = tabRows.map((t) => ({
     name: t.name,
     ...(t.color ? { color: t.color } : {}),
@@ -631,11 +700,6 @@ export async function loadConfig(d: Database): Promise<ProjectConfig> {
       : {}),
   }))
 
-  const soundRows = await loadSoundRows(d)
-
-  const tabLinks = await d.select<{ sound_path: string; tab: string; tab_index: number }[]>(
-    'SELECT sound_path, tab, tab_index FROM sound_tabs'
-  )
   const linksByPath = new Map<string, { tab: string; tab_index: number }[]>()
   for (const l of tabLinks) {
     const arr = linksByPath.get(l.sound_path) ?? []
@@ -671,20 +735,6 @@ export async function loadConfig(d: Database): Promise<ProjectConfig> {
     }
   })
 
-  const sepRows = await d.select<
-    {
-      id: string
-      tab: string
-      position: number
-      name: string | null
-      border_color: string | null
-      name_color: string | null
-      bg_color: string | null
-      button_align: string | null
-    }[]
-  >(
-    'SELECT id, tab, position, name, border_color, name_color, bg_color, button_align FROM separators ORDER BY position ASC',
-  )
   const separators: Separator[] = sepRows.map((r) => ({
     id: r.id,
     tab: r.tab,
@@ -698,28 +748,19 @@ export async function loadConfig(d: Database): Promise<ProjectConfig> {
       : {}),
   }))
 
-  let tags: SoundTag[] = []
-  try {
-    const tagRows = await d.select<{ id: string; name: string; color: string }[]>(
-      'SELECT id, name, color FROM tags',
-    )
-    tags = (tagRows ?? []).map((t) => ({
-      id: t.id,
-      name: t.name ?? '',
-      color: t.color || '#00d4ff',
-    }))
-    const soundTagRows = await d.select<{ sound_path: string; tag_id: string }[]>(
-      'SELECT sound_path, tag_id FROM sound_tags',
-    )
+  const tags: SoundTag[] = (tagRows ?? []).map((t) => ({
+    id: t.id,
+    name: t.name ?? '',
+    color: t.color || '#00d4ff',
+  }))
+  if (soundTagRows?.length) {
     const byPath = new Map(files.map((f) => [f.path, f]))
-    for (const row of soundTagRows ?? []) {
+    for (const row of soundTagRows) {
       const file = byPath.get(row.sound_path)
       if (!file || !row.tag_id) continue
       if (!file.tagIds) file.tagIds = []
       if (!file.tagIds.includes(row.tag_id)) file.tagIds.push(row.tag_id)
     }
-  } catch {
-    tags = []
   }
 
   const config = { settings, tabList, files, separators, tags }
@@ -737,7 +778,7 @@ async function batchInsert(
   table: string,
   cols: string[],
   rows: unknown[][],
-  chunkRows = 50
+  chunkRows = 200
 ): Promise<void> {
   if (rows.length === 0) return
   // SQLite default SQLITE_MAX_VARIABLE_NUMBER is 999. Keep a margin.
@@ -913,9 +954,16 @@ export async function loadGifBlobsByIds(d: Database, ids: string[]): Promise<Gif
   const unique = [...new Set(ids.filter(Boolean))]
   if (!unique.length) return []
   const out: GifBlobRow[] = []
-  for (const id of unique) {
-    const row = await loadGifBlob(d, id)
-    if (row) out.push(row)
+  const CHUNK = 100
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const batch = unique.slice(i, i + CHUNK)
+    const placeholders = batch.map((_, idx) => `$${idx + 1}`).join(', ')
+    const rows = await d.select<
+      { id: string; mime: string; data: string; poster: string | null; byte_len: number }[]
+    >(`SELECT id, mime, data, poster, byte_len FROM gif_blobs WHERE id IN (${placeholders})`, batch)
+    for (const r of rows ?? []) {
+      out.push({ id: r.id, mime: r.mime, data: r.data, poster: r.poster ?? null, byteLen: r.byte_len ?? 0 })
+    }
   }
   return out
 }

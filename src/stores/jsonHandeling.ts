@@ -16,6 +16,7 @@ import {
   pathKey,
   type ImportReviewState,
 } from '~/utils/importReview'
+import { mapWithConcurrency } from '~/utils/asyncBatch'
 
 /** Deep clone helper. Config is pure JSON data, so a JSON round-trip both
  *  deep-clones and strips Vue reactive Proxies (which structuredClone rejects). */
@@ -352,19 +353,41 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
       const files = this.configFile.files
       if (!files) return
 
+      const byPath = new Map<string, SoundFile>()
+      const filesByTab = new Map<string, SoundFile[]>()
+      const sepsByTab = new Map<string, Separator[]>()
+      const sepById = new Map<string, Separator>()
+
+      const tabs = ['All', ...(this.configFile.tabList ?? []).map((t) => t.name)]
+      for (const tab of tabs) {
+        filesByTab.set(tab, [])
+        sepsByTab.set(tab, [])
+      }
+
       for (const f of files) {
         if (!Array.isArray(f.tabs)) f.tabs = ['All']
         if (!f.tabs.includes('All')) f.tabs.unshift('All')
         if (!f.tabIndexes) f.tabIndexes = {}
+        const tabSet = new Set(f.tabs)
         for (const key of Object.keys(f.tabIndexes)) {
-          if (!f.tabs.includes(key)) delete f.tabIndexes[key]
+          if (!tabSet.has(key)) delete f.tabIndexes[key]
+        }
+        byPath.set(f.path, f)
+        for (const tab of tabSet) {
+          const bucket = filesByTab.get(tab)
+          if (bucket) bucket.push(f)
         }
       }
 
-      const tabs = ['All', ...(this.configFile.tabList ?? []).map((t) => t.name)]
+      for (const s of this.configFile.separators ?? []) {
+        sepById.set(s.id, s)
+        const bucket = sepsByTab.get(s.tab)
+        if (bucket) bucket.push(s)
+      }
+
       for (const tab of tabs) {
-        const inTab = files.filter((f) => f.tabs?.includes(tab))
-        const seps = (this.configFile.separators ?? []).filter((s) => s.tab === tab)
+        const inTab = filesByTab.get(tab) ?? []
+        const seps = sepsByTab.get(tab) ?? []
         let max = -1
         for (const f of inTab) {
           const o = this.soundOrderOnTab(f, tab)
@@ -379,7 +402,8 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
             this.setSoundOrderOnTab(f, tab, ++max)
           }
         }
-        this.applyBoardLayoutSilent(tab, this.captureBoardLayout(tab))
+        const layout = this.captureBoardLayoutFromBuckets(tab, inTab, seps)
+        this.applyBoardLayoutSilent(tab, layout, byPath, sepById)
       }
     },
 
@@ -472,9 +496,9 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
       })
       this.configFile.files = [...this.configFile.files, ...withIds]
       this.normalizeIndexes()
-      this.applyBoardFilter()
       this.writeConfig()
-      void this.warmDurations()
+      void this.warmSoundMeta()
+      this.scheduleWarmDurations()
     },
 
     commitImportReview(review: ImportReviewState) {
@@ -523,16 +547,18 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
         if (lastGroup) lastGroup.paths.push(...paths)
         else layout.orphans.push(...paths)
       }
+      const existingTabExact = new Set(this.configFile.tabList.map((t) => t.name))
+      const existingTabLower = new Map(this.configFile.tabList.map((t) => [t.name.toLowerCase(), t.name]))
       const tabExists = (name: string) =>
         name === 'All'
-        || this.configFile.tabList.some((t) => t.name === name)
+        || existingTabExact.has(name)
         || pendingTabs.has(name)
 
       const existingTabIgnoreCase = (name: string) => {
         const n = String(name || '').trim()
         if (!n) return null
         if (n.toLowerCase() === 'all') return 'All'
-        return this.configFile.tabList.find((t) => t.name.toLowerCase() === n.toLowerCase())?.name ?? null
+        return existingTabLower.get(n.toLowerCase()) ?? null
       }
 
       const folderDest = (folder: ImportReviewState['folders'][number]) => {
@@ -542,8 +568,8 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
         return existingTabIgnoreCase(raw) || raw
       }
 
-      const fileOnBoard = (path: string) =>
-        this.configFile.files.find((f) => pathKey(f.path) === pathKey(path))
+      const existingByPathKey = new Map(this.configFile.files.map((f) => [pathKey(f.path), f]))
+      const fileOnBoard = (path: string) => existingByPathKey.get(pathKey(path))
 
       const existingTabAdds: { path: string; destTab: string }[] = []
       const adoptExisting = (path: string, destTab: string, bucket: string[]) => {
@@ -645,13 +671,14 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
       this.configFile.files = [...this.configFile.files, ...withIds]
       if (!this.configFile.separators) this.configFile.separators = []
       this.configFile.separators = [...this.configFile.separators, ...newSeps]
+      const byPath = new Map(this.configFile.files.map((f) => [f.path, f]))
+      const sepById = new Map(this.configFile.separators.map((s) => [s.id, s]))
       for (const [tab, layout] of layouts) {
-        this.applyBoardLayoutSilent(tab, layout)
+        this.applyBoardLayoutSilent(tab, layout, byPath, sepById)
       }
-      this.normalizeIndexes()
-      this.applyBoardFilter()
       this.writeConfig()
-      void this.warmDurations()
+      void this.warmSoundMeta()
+      this.scheduleWarmDurations()
     },
 
     setActiveSound({ soundindex, status }: { soundindex: number; status: boolean }) {
@@ -968,15 +995,18 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
     applyBoardLayoutSilent(
       tab: string,
       layout: { orphans: string[]; groups: { id: string; paths: string[] }[] },
+      byPathMap?: Map<string, SoundFile>,
+      sepByIdMap?: Map<string, Separator>,
     ) {
-      const byPath = new Map(this.configFile.files.map((f) => [f.path, f]))
+      const byPath = byPathMap ?? new Map(this.configFile.files.map((f) => [f.path, f]))
+      const sepById = sepByIdMap ?? new Map((this.configFile.separators ?? []).map((s) => [s.id, s]))
       let seq = 0
       for (const path of layout.orphans) {
         const f = byPath.get(path)
         if (f) this.setSoundOrderOnTab(f, tab, seq++)
       }
       for (const g of layout.groups) {
-        const sep = (this.configFile.separators ?? []).find((s) => s.id === g.id)
+        const sep = sepById.get(g.id)
         if (sep) sep.position = seq++
         for (const path of g.paths) {
           const f = byPath.get(path)
@@ -1003,15 +1033,13 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
       this.applyBoardLayout(tab, layout)
     },
 
-    /** Snapshot orphans + groups with member paths from current positions. */
-    captureBoardLayout(tab: string): { orphans: string[]; groups: { id: string; paths: string[] }[] } {
-      const sounds = this.configFile.files
-        .filter((f) => f.tabs.includes(tab))
-        .sort((a, b) => this.soundOrderOnTab(a, tab) - this.soundOrderOnTab(b, tab))
-      const seps = (this.configFile.separators ?? [])
-        .filter((s) => s.tab === tab)
-        .slice()
-        .sort((a, b) => a.position - b.position)
+    captureBoardLayoutFromBuckets(
+      tab: string,
+      inTab: SoundFile[],
+      inSeps: Separator[],
+    ): { orphans: string[]; groups: { id: string; paths: string[] }[] } {
+      const sounds = inTab.slice().sort((a, b) => this.soundOrderOnTab(a, tab) - this.soundOrderOnTab(b, tab))
+      const seps = inSeps.slice().sort((a, b) => a.position - b.position)
 
       if (seps.length === 0) {
         return { orphans: sounds.map((s) => s.path), groups: [] }
@@ -1020,26 +1048,27 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
       const orphans: string[] = []
       const groups: { id: string; paths: string[] }[] = seps.map((s) => ({ id: s.id, paths: [] }))
 
+      let sepIdx = 0
       for (const sound of sounds) {
         const order = this.soundOrderOnTab(sound, tab)
-        let placed = false
-        for (let i = 0; i < seps.length; i++) {
-          const sep = seps[i]
-          if (!sep) continue
-          const start = sep.position
-          const nextSep = seps[i + 1]
-          const end = nextSep ? nextSep.position : Number.POSITIVE_INFINITY
-          if (order >= start && order < end) {
-            groups[i]?.paths.push(sound.path)
-            placed = true
-            break
-          }
+        const firstSep = seps[0]!
+        if (order < firstSep.position) {
+          orphans.push(sound.path)
+          continue
         }
-        const firstSep = seps[0]
-        if (!placed && firstSep && order < firstSep.position) orphans.push(sound.path)
-        else if (!placed) orphans.push(sound.path)
+        while (sepIdx + 1 < seps.length && order >= seps[sepIdx + 1]!.position) {
+          sepIdx++
+        }
+        groups[sepIdx]!.paths.push(sound.path)
       }
       return { orphans, groups }
+    },
+
+    /** Snapshot orphans + groups with member paths from current positions. */
+    captureBoardLayout(tab: string): { orphans: string[]; groups: { id: string; paths: string[] }[] } {
+      const inTab = this.configFile.files.filter((f) => f.tabs.includes(tab))
+      const inSeps = (this.configFile.separators ?? []).filter((s) => s.tab === tab)
+      return this.captureBoardLayoutFromBuckets(tab, inTab, inSeps)
     },
 
     /**
@@ -1220,12 +1249,47 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
       }
     },
 
+    /** Defer non-urgent duration probing off the import critical path unless sorting by duration. */
+    scheduleWarmDurations() {
+      if (normalizeSortMode(this.configFile.settings.sortMode) === 'duration') {
+        void this.warmDurations()
+        return
+      }
+      const run = () => { void this.warmDurations() }
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(run, { timeout: 1200 })
+      } else {
+        setTimeout(run, 300)
+      }
+    },
+
     async warmDurations() {
       const files = this.configFile.files.filter((f) => f.path && (f.durationSecs == null || f.durationSecs <= 0))
       if (!files.length) return
       const { invoke } = await import('@tauri-apps/api/core')
+      const byPath = new Map(files.map((f) => [f.path, f]))
       let changed = false
-      for (const f of files) {
+      // Prefer single batched parallel Rust command; fall back to bounded-concurrency per-file calls.
+      try {
+        const entries = await invoke<{ path: string; durationSecs: number }[]>(
+          'get_sound_durations',
+          { paths: files.map((f) => f.path) },
+        )
+        if (Array.isArray(entries)) {
+          for (const entry of entries) {
+            const f = byPath.get(entry.path)
+            if (f && typeof entry.durationSecs === 'number' && entry.durationSecs > 0) {
+              f.durationSecs = entry.durationSecs
+              changed = true
+            }
+          }
+          if (changed) this.schedulePersist()
+          return
+        }
+      } catch {
+        /* fallback when running against an older backend without get_sound_durations */
+      }
+      await mapWithConcurrency(files, 6, async (f) => {
         try {
           const dur = await invoke<number>('get_sound_duration', { soundPath: f.path })
           if (typeof dur === 'number' && dur > 0) {
@@ -1233,8 +1297,8 @@ export const useJsonHandelingStore = defineStore('JsonHandeling', {
             changed = true
           }
         } catch { /* missing / undecodable */ }
-      }
-      if (changed) this.writeConfig()
+      })
+      if (changed) this.schedulePersist()
     },
   },
 })

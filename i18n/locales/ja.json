@@ -405,7 +405,8 @@
     "fileCount": "{count} ファイル",
     "groupCount": "{count} グループ",
     "skipped": "{count} 件をスキップしました",
-    "nothingToImport": "読み込む新しい音声ファイルはありません。"
+    "nothingToImport": "読み込む新しい音声ファイルはありません。",
+    "showAllFiles": "さらに {count} 件のファイルを表示"
   },
   "titlebar": {
     "minimize": "最小化",

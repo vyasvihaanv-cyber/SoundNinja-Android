@@ -405,7 +405,8 @@
     "fileCount": "{count} fichiers",
     "groupCount": "{count} groupes",
     "skipped": "{count} éléments ignorés",
-    "nothingToImport": "Aucun nouveau fichier audio à importer."
+    "nothingToImport": "Aucun nouveau fichier audio à importer.",
+    "showAllFiles": "Afficher {count} fichiers supplémentaires"
   },
   "titlebar": {
     "minimize": "Réduire",
